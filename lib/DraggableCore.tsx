@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom';
 import {matchesSelectorAndParentsTo, addEvent, removeEvent, addUserSelectStyles, getTouchIdentifier,
         scheduleRemoveUserSelectStyles} from './utils/domFns';
 import {createCoreData, getControlPosition, snapToGrid} from './utils/positionFns';
-import {dontSetMe} from './utils/shims';
+import {dontSetMe, findInArray} from './utils/shims';
 import log from './utils/log';
 
 import type {EventHandler, MouseTouchEvent} from './utils/types';
@@ -18,7 +18,8 @@ const eventsFor = {
   touch: {
     start: 'touchstart',
     move: 'touchmove',
-    stop: 'touchend'
+    stop: 'touchend',
+    cancel: 'touchcancel'
   },
   mouse: {
     start: 'mousedown',
@@ -290,6 +291,7 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
       removeEvent(ownerDocument, eventsFor.touch.move, this.handleDrag);
       removeEvent(ownerDocument, eventsFor.mouse.stop, this.handleDragStop);
       removeEvent(ownerDocument, eventsFor.touch.stop, this.handleDragStop);
+      removeEvent(ownerDocument, eventsFor.touch.cancel, this.handleDragStop);
       removeEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {passive: false});
       if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(ownerDocument);
     }
@@ -377,6 +379,9 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     // is a touch-capable device.
     addEvent(ownerDocument, dragEventFor.move, this.handleDrag);
     addEvent(ownerDocument, dragEventFor.stop, this.handleDragStop);
+    if (typeof touchIdentifier === 'number') {
+      addEvent(ownerDocument, eventsFor.touch.cancel, this.handleDragStop);
+    }
   };
 
   handleDrag: EventHandler<MouseTouchEvent> = (e) => {
@@ -421,6 +426,10 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
   handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
     if (!this.dragging) return;
 
+    // A cancelled sibling touch can still have the dragged finger in targetTouches.
+    if (e.type === eventsFor.touch.cancel &&
+        !findInArray(e.changedTouches, touch => touch.identifier === this.touchIdentifier)) return;
+
     const position = getControlPosition(e, this.touchIdentifier, this);
     if (position == null) return;
     let {x, y} = position;
@@ -456,8 +465,10 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     if (thisNode) {
       // Remove event handlers
       log('DraggableCore: Removing handlers');
-      removeEvent(thisNode.ownerDocument, dragEventFor.move, this.handleDrag);
-      removeEvent(thisNode.ownerDocument, dragEventFor.stop, this.handleDragStop);
+      const events = e.type === eventsFor.touch.cancel ? eventsFor.touch : dragEventFor;
+      removeEvent(thisNode.ownerDocument, events.move, this.handleDrag);
+      removeEvent(thisNode.ownerDocument, events.stop, this.handleDragStop);
+      removeEvent(thisNode.ownerDocument, eventsFor.touch.cancel, this.handleDragStop);
     }
   };
 

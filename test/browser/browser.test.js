@@ -38,6 +38,34 @@ describe('Browser Tests', () => {
     if (page) await page.close();
   });
 
+  it('clears the dragging and selection classes after a native touch cancellation', async () => {
+    await page.setViewport({width: 400, height: 400, hasTouch: true});
+    await page.waitForFunction(() => window.Draggable);
+    await page.evaluate(() => {
+      const {React, ReactDOM, Draggable} = window;
+      const nodeRef = React.createRef();
+      window.stops = [];
+      ReactDOM.createRoot(document.getElementById('root')).render(
+        React.createElement(Draggable, {nodeRef, onStop(e) { window.stops.push(e.type); }},
+          React.createElement('div', {ref: nodeRef, id: 'item', style: {width: 100, height: 100}})
+        )
+      );
+    });
+    await page.waitForSelector('#item');
+
+    const client = await page.createCDPSession();
+    await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 40, y: 40}]});
+    await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 60, y: 70}]});
+    await page.waitForSelector('#item.react-draggable-dragging');
+    await client.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+
+    await page.waitForFunction(() =>
+      !document.body.classList.contains('react-draggable-transparent-selection') &&
+      !document.getElementById('item').classList.contains('react-draggable-dragging')
+    );
+    expect(await page.evaluate(() => window.stops)).toEqual(['touchcancel']);
+  });
+
   describe('Dragging position', () => {
     it('should update transform on drag', async () => {
       // Render a basic draggable

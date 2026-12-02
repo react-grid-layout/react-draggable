@@ -387,6 +387,36 @@ describe('DraggableCore', () => {
   });
 
   describe('touch events', () => {
+    it('ends a drag when the browser cancels its touch', () => {
+      const onDrag = vi.fn();
+      const onStop = vi.fn();
+      const {container} = render(
+        <DraggableCoreWrapper onDrag={onDrag} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      const node = container.firstChild;
+      node.dispatchEvent(createTouchEvent('touchstart', {identifier: 0}));
+      const move = createTouchEvent('touchmove', {identifier: 0, clientX: 20, clientY: 30});
+      node.dispatchEvent(move);
+
+      // Another finger can be cancelled while the dragged touch is still active.
+      const otherCancel = createTouchEvent('touchcancel', {identifier: 1});
+      otherCancel.targetTouches = move.targetTouches;
+      node.dispatchEvent(otherCancel);
+      expect(onStop).not.toHaveBeenCalled();
+
+      const cancel = createTouchEvent('touchcancel', {identifier: 0, clientX: 25, clientY: 35});
+      node.dispatchEvent(cancel);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledWith(cancel, expect.objectContaining({node, x: 25, y: 35}));
+
+      node.dispatchEvent(move);
+      node.dispatchEvent(createTouchEvent('touchend', {identifier: 0}));
+      expect(onDrag).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
     it('should handle touch start', () => {
       const onStart = vi.fn();
       const { container } = render(
