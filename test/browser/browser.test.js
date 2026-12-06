@@ -137,6 +137,74 @@ describe('Browser Tests', () => {
     }, 30000);
   });
 
+  describe('Nested touch drags', () => {
+    it.each([
+      ['both', 0, {x: 0, y: 0}],
+      ['second', 1, {x: 40, y: 30}],
+      ['neither', 2, {x: 60, y: 50}]
+    ])('respects the child stopping %s touch moves', async (stopped, outerMoves, expectedOuter) => {
+      const client = await page.createCDPSession();
+      await client.send('Emulation.setTouchEmulationEnabled', {enabled: true});
+
+      await page.evaluate(stopped => {
+        const {React, ReactDOM, Draggable} = window;
+        const outerRef = React.createRef();
+        const innerRef = React.createRef();
+        const origin = {x: 0, y: 0};
+        window.nestedTouch = {innerMoves: 0, outerMoves: 0, outerStop: null};
+
+        function NestedDraggables() {
+          const [position, setPosition] = React.useState(origin);
+          return React.createElement(Draggable, {
+            nodeRef: outerRef,
+            position,
+            onDrag: () => { window.nestedTouch.outerMoves++; },
+            onStop: (_event, {x, y}) => {
+              window.nestedTouch.outerStop = {x, y};
+              setPosition({x, y});
+            }
+          }, React.createElement('div', {
+            ref: outerRef, id: 'touch-outer', style: {width: 220, height: 220, padding: 30}
+          }, React.createElement(Draggable, {
+            nodeRef: innerRef,
+            onDrag: event => {
+              window.nestedTouch.innerMoves++;
+              if (stopped === 'both' || (stopped === 'second' && window.nestedTouch.innerMoves === 2)) {
+                event.stopImmediatePropagation();
+              }
+            }
+          }, React.createElement('div', {
+            ref: innerRef, id: 'touch-inner', style: {width: 100, height: 100}
+          }))));
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(NestedDraggables));
+      }, stopped);
+
+      const inner = await page.waitForSelector('#touch-inner');
+      const bounds = await inner.boundingBox();
+      const start = {x: bounds.x + 25, y: bounds.y + 25};
+      const firstMove = {x: start.x + 40, y: start.y + 30};
+      const secondMove = {x: start.x + 60, y: start.y + 50};
+
+      await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [start]});
+      await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [firstMove]});
+      await page.waitForFunction(() => window.nestedTouch.innerMoves === 1);
+      await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [secondMove]});
+      await page.waitForFunction(({x, y}) => {
+        const rect = document.getElementById('touch-inner').getBoundingClientRect();
+        return window.nestedTouch.innerMoves === 2 && rect.left > x && rect.top > y;
+      }, {}, bounds);
+
+      expect(await page.evaluate(() => window.nestedTouch.outerMoves)).toBe(outerMoves);
+      await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      await page.waitForFunction(() => window.nestedTouch.outerStop !== null);
+      expect(await page.evaluate(() => window.nestedTouch.outerStop)).toEqual(expectedOuter);
+      await page.waitForFunction(({x, y}) =>
+        getComputedStyle(document.getElementById('touch-outer')).transform === `matrix(1, 0, 0, 1, ${x}, ${y})`, {}, expectedOuter);
+    });
+  });
+
   describe('Callbacks', () => {
     it('should call onStop when drag ends', async () => {
       await page.evaluate(() => {
