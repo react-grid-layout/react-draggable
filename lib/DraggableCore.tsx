@@ -30,6 +30,29 @@ const eventsFor = {
 // Default to mouse events.
 let dragEventFor = eventsFor.mouse;
 
+type TouchDrag = {lastMove?: TouchEvent};
+
+const touchDragsByStart = new WeakMap<Event, Map<number, TouchDrag>>();
+
+function touchDragForStart(event: TouchEvent, identifier: number): TouchDrag {
+  let drags = touchDragsByStart.get(event);
+  if (!drags) {
+    drags = new Map();
+    touchDragsByStart.set(event, drags);
+  }
+
+  let drag = drags.get(identifier);
+  if (!drag) {
+    drag = {};
+    drags.set(identifier, drag);
+  }
+  return drag;
+}
+
+function changedTouch(event: TouchEvent, identifier: number | null | undefined): boolean {
+  return Array.from(event.changedTouches).some(touch => touch.identifier === identifier);
+}
+
 export type DraggableCoreDefaultProps = {
   allowAnyClick: boolean,
   allowMobileScroll: boolean,
@@ -266,6 +289,8 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
   lastY: number = NaN;
 
   touchIdentifier: number | null | undefined = null;
+  private touchDrag?: TouchDrag;
+  private lastDeliveredTouchMove?: TouchEvent;
 
   mounted: boolean = false;
 
@@ -275,12 +300,14 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     // https://developers.google.com/web/updates/2017/01/scrolling-intervention
     const thisNode = this.findDOMNode();
     if (thisNode) {
-      addEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {passive: false});
+      addEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {capture: false, passive: false});
     }
   }
 
   componentWillUnmount() {
     this.mounted = false;
+    this.touchDrag = undefined;
+    this.lastDeliveredTouchMove = undefined;
     // Remove any leftover event handlers. Remove both touch and mouse handlers in case
     // some browser quirk caused a touch event to fire during a mouse move, or vice versa.
     const thisNode = this.findDOMNode();
@@ -290,7 +317,7 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
       removeEvent(ownerDocument, eventsFor.touch.move, this.handleDrag);
       removeEvent(ownerDocument, eventsFor.mouse.stop, this.handleDragStop);
       removeEvent(ownerDocument, eventsFor.touch.stop, this.handleDragStop);
-      removeEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {passive: false});
+      removeEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {capture: false, passive: false});
       if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(ownerDocument);
     }
   }
@@ -372,6 +399,11 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     this.lastX = x;
     this.lastY = y;
 
+    this.touchDrag = e.type === 'touchstart' && typeof touchIdentifier === 'number'
+      ? touchDragForStart(e, touchIdentifier)
+      : undefined;
+    this.lastDeliveredTouchMove = undefined;
+
     // Add events to the document directly so we catch when the user's mouse/touch moves outside of
     // this element. We use different events depending on whether or not we have detected that this
     // is a touch-capable device.
@@ -380,6 +412,10 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
   };
 
   handleDrag: EventHandler<MouseTouchEvent> = (e) => {
+    if (this.touchDrag && e.type === 'touchmove' && changedTouch(e, this.touchIdentifier)) {
+      this.touchDrag.lastMove = e;
+      this.lastDeliveredTouchMove = e;
+    }
 
     // Get the current drag point from the event. This is used as the offset.
     const position = getControlPosition(e, this.touchIdentifier, this);
@@ -421,12 +457,18 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
   handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
     if (!this.dragging) return;
 
-    const position = getControlPosition(e, this.touchIdentifier, this);
+    const touchDrag = e.type === 'touchend' ? this.touchDrag : undefined;
+    if (touchDrag && !changedTouch(e, this.touchIdentifier)) return;
+
+    const moveWasStopped = touchDrag && touchDrag.lastMove !== this.lastDeliveredTouchMove;
+    const position = moveWasStopped
+      ? {x: this.lastX, y: this.lastY}
+      : getControlPosition(e, this.touchIdentifier, this);
     if (position == null) return;
     let {x, y} = position;
 
     // Snap to grid if prop has been provided
-    if (Array.isArray(this.props.grid)) {
+    if (!moveWasStopped && Array.isArray(this.props.grid)) {
       let deltaX = x - this.lastX || 0;
       let deltaY = y - this.lastY || 0;
       [deltaX, deltaY] = snapToGrid(this.props.grid, deltaX, deltaY);
@@ -452,6 +494,8 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     this.dragging = false;
     this.lastX = NaN;
     this.lastY = NaN;
+    this.touchDrag = undefined;
+    this.lastDeliveredTouchMove = undefined;
 
     if (thisNode) {
       // Remove event handlers
