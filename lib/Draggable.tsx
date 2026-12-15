@@ -122,7 +122,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     const written = this._directWritten;
     if (written === null) return;
     const node = this.findDOMNode();
-    if (node && this._readTransform(node) === written && this._lastTransform !== this._directRaw) {
+    if (node && this._readTransform(node) === written) {
+      if (this._lastTransform === this._directRaw) return;
       if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
       else node.style.transform = this._lastTransform;
     }
