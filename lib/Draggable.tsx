@@ -113,6 +113,10 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (this.state.dragging) this.setState({dragging: false});
   }
 
+  private _readTransform(node: HTMLElement): string {
+    return this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
+  }
+
   override componentDidUpdate(_prevProps: Partial<DraggableProps>, prevState: DraggableState): void {
     const written = this._directWritten;
     if (written === null) return;
@@ -121,8 +125,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._directWritten = null;
       return;
     }
-    const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
-    const stillAtDirect = normTransform(actual) === normTransform(written);
+    const stillAtDirect = this._readTransform(node) === written;
     if (this.state.prevPropsPosition !== prevState.prevPropsPosition && stillAtDirect) {
       if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
       else node.style.transform = this._lastTransform;
@@ -134,8 +137,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
 
   private _canDirectDOM(node: HTMLElement): boolean {
     if (this._isHostChild) return true;
-    const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
-    return normTransform(actual) === normTransform(this._lastTransform);
+    const actual = this._readTransform(node);
+    return actual === this._directWritten || normTransform(actual) === normTransform(this._lastTransform);
   }
 
   private _clearBoundsCache(): void {
@@ -161,9 +164,9 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
     if (val === this._lastTransform) return;
     this._lastTransform = val;
-    this._directWritten = dragging ? val : null;
     if (this.state.isElementSVG) node.setAttribute('transform', val);
     else node.style.transform = val;
+    this._directWritten = dragging ? this._readTransform(node) : null;
   }
 
   private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
@@ -285,8 +288,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._x = this.props.position.x;
       this._y = this.props.position.y;
     }
-    this._directWritten = null;
     this._directDOM &&= this._canDirectDOM(node);
+    this._directWritten = null;
     if (this._directDOM) {
       this._applyTransform(node, this._x, this._y, false);
     }

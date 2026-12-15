@@ -559,6 +559,32 @@ describe('Public behavioral contract tests', () => {
       act(() => { setLagPos({ x: 20, y: 0 }); }); // matches React memoizedProps -> componentDidUpdate resyncs DOM
       expect(lag.style.transform).toBe('translate(20px,0px)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 60, y: 0 })); });
+
+      // Controlled snap-back on a pass-through custom child when browser rounds CSS float readback (e.g. scale=1.5)
+      const PassThrough = React.forwardRef(function PassThrough(props, ref) {
+        return <div ref={ref} {...props} />;
+      });
+      const { getByTestId: get6 } = render(
+        <WrapDraggable position={{ x: 0, y: 0 }} scale={1.5} onStop={() => {}}>
+          <PassThrough data-testid="rounded" />
+        </WrapDraggable>
+      );
+      const rounded = get6('rounded');
+      const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(rounded.style), 'transform');
+      let stored = rounded.style.transform;
+      Object.defineProperty(rounded.style, 'transform', {
+        configurable: true,
+        get: () => stored,
+        set: (v) => {
+          stored = String(v).replace(/-?\d+\.\d+/g, (m) => String(Number(Number(m).toPrecision(6))));
+          desc?.set?.call(rounded.style, stored);
+        },
+      });
+      act(() => { rounded.dispatchEvent(mouse('mousedown', { x: 10, y: 10 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 20, y: 10 })); });
+      expect(rounded.style.transform).toBe('translate(6.66667px,0px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 20, y: 10 })); });
+      expect(rounded.style.transform).toBe('translate(0px,0px)');
     });
 
     it('preserves live drag transform when an unrelated parent re-render occurs mid-drag', () => {
