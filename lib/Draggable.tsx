@@ -73,6 +73,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   private _directDOM = true;
   private _lastTransform = '';
   private _directWritten: string | null = null;
+  private _directRaw: string | null = null;
   // Cached CSS box insets (padding/margin/border) for string bounds when onDrag is a noop.
   // Live geometry (clientWidth/clientHeight/offsetLeft/offsetTop) is always read fresh.
   private _insetsCache: BoxInsets | null = null;
@@ -117,22 +118,16 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     return this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
   }
 
-  override componentDidUpdate(_prevProps: Partial<DraggableProps>, prevState: DraggableState): void {
+  override componentDidUpdate(): void {
     const written = this._directWritten;
     if (written === null) return;
     const node = this.findDOMNode();
-    if (!node) {
-      this._directWritten = null;
-      return;
-    }
-    const stillAtDirect = this._readTransform(node) === written;
-    if (this.state.prevPropsPosition !== prevState.prevPropsPosition && stillAtDirect) {
+    if (node && this._readTransform(node) === written && this._lastTransform !== this._directRaw) {
       if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
       else node.style.transform = this._lastTransform;
-      this._directWritten = null;
-    } else if (!stillAtDirect) {
-      this._directWritten = null;
     }
+    this._directWritten = null;
+    this._directRaw = null;
   }
 
   private _canDirectDOM(node: HTMLElement): boolean {
@@ -167,6 +162,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (this.state.isElementSVG) node.setAttribute('transform', val);
     else node.style.transform = val;
     this._directWritten = dragging ? this._readTransform(node) : null;
+    this._directRaw = dragging ? val : null;
   }
 
   private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
@@ -290,6 +286,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     }
     this._directDOM &&= this._canDirectDOM(node);
     this._directWritten = null;
+    this._directRaw = null;
     if (this._directDOM) {
       this._applyTransform(node, this._x, this._y, false);
     }

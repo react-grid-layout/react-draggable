@@ -629,7 +629,30 @@ describe('Public behavioral contract tests', () => {
   });
 
   describe('touch multi-finger, user-select nonce, and release semantics', () => {
-    it('tracks active touch identifier and ignores unrelated fingers', () => {
+    it('reconciles direct DOM transform when axis changes mid-drag without a position prop change', () => {
+      const nodeRef = React.createRef();
+      const { rerender } = render(
+        <Draggable nodeRef={nodeRef} axis="both">
+          <div ref={nodeRef}>drag</div>
+        </Draggable>
+      );
+      const node = nodeRef.current;
+      act(() => { node.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 50, y: 0 })); });
+      expect(node.style.transform).toBe('translate(50px,0px)');
+
+      rerender(
+        <Draggable nodeRef={nodeRef} axis="y">
+          <div ref={nodeRef}>drag</div>
+        </Draggable>
+      );
+      expect(node.style.transform).toBe('translate(0px,0px)');
+
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 50, y: 0 })); });
+      expect(node.style.transform).toBe('translate(0px,0px)');
+    });
+
+    it('tracks active touch identifier and ignores unrelated off-element fingers', () => {
       const onDrag = vi.fn();
       const { container } = render(
         <WrapCore onDrag={onDrag}><div /></WrapCore>
