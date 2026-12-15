@@ -1,32 +1,32 @@
 import * as React from 'react';
 import ReactDOM from 'react-dom';
-import {matchesSelectorAndParentsTo, addEvent, removeEvent, addUserSelectStyles, getTouchIdentifier,
-        scheduleRemoveUserSelectStyles} from './utils/domFns';
-import {createCoreData, getControlPosition, snapToGrid} from './utils/positionFns';
-import log from './utils/log';
+import {
+  addUserSelectStyles,
+  getTouch,
+  getTouchIdentifier,
+  isNum,
+  log,
+  matchesSelectorAndParentsTo,
+  scheduleRemoveUserSelectStyles,
+} from './utils/dom';
+import type {
+  ControlPosition,
+  DraggableData,
+  DraggableEventHandler,
+  EventHandler,
+  MouseTouchEvent,
+} from './utils/types';
 
-import type {EventHandler, MouseTouchEvent} from './utils/types';
-
-// Re-export shared types so existing imports from './DraggableCore' keep working.
 export type {DraggableData, DraggableEventHandler, ControlPosition, PositionOffsetControlPosition} from './utils/types';
-import type {DraggableEventHandler} from './utils/types';
 
-// Simple abstraction for dragging events names.
 const eventsFor = {
-  touch: {
-    start: 'touchstart',
-    move: 'touchmove',
-    stop: 'touchend'
-  },
-  mouse: {
-    start: 'mousedown',
-    move: 'mousemove',
-    stop: 'mouseup'
-  }
+  touch: {start: 'touchstart', move: 'touchmove', stop: 'touchend'},
+  mouse: {start: 'mousedown', move: 'mousemove', stop: 'mouseup'},
 };
 
-// Default to mouse events.
 let dragEventFor = eventsFor.mouse;
+const CAPTURE: AddEventListenerOptions = {capture: true};
+const TOUCH_START_OPTS: AddEventListenerOptions = {capture: true, passive: false};
 
 export type DraggableCoreDefaultProps = {
   allowAnyClick: boolean,
@@ -42,9 +42,6 @@ export type DraggableCoreDefaultProps = {
 
 export type DraggableCoreProps = DraggableCoreDefaultProps & {
   cancel: string,
-  // Public type stays React.ReactNode for backward compatibility with the
-  // hand-written typings shipped through v4.5.0. At runtime React.Children.only
-  // still requires exactly one element (enforced in render()).
   children?: React.ReactNode,
   offsetParent: HTMLElement,
   grid: [number, number],
@@ -53,184 +50,157 @@ export type DraggableCoreProps = DraggableCoreDefaultProps & {
   nonce?: string,
 };
 
-//
-// Define <DraggableCore>.
-//
-// <DraggableCore> is for advanced usage of <Draggable>. It maintains minimal internal state so it can
-// work well with libraries that require more control over the element.
-//
-
-// Public-facing prop shape: every prop is optional for consumers because the
-// required ones are supplied by `defaultProps`. This reproduces the historical
-// hand-written declaration `React.Component<Partial<DraggableCoreProps>, {}>`
-// so the auto-generated .d.ts stays API-compatible with the old typings.
-export default class DraggableCore extends React.Component<Partial<DraggableCoreProps>> {
-
-  // Internally, defaultProps guarantees every prop is present at runtime, so we
-  // narrow `this.props` back to the fully-resolved type for type-safe access.
-  declare props: DraggableCoreProps;
+export default class DraggableCore<
+  P extends Partial<DraggableCoreProps> = Partial<DraggableCoreProps>,
+  S = object
+> extends React.Component<P, S> {
+  declare props: Readonly<P> & DraggableCoreProps;
 
   static displayName: string | undefined = 'DraggableCore';
 
-  // Typed as the full `DraggableCoreProps` (not just the default-provided subset)
-  // so React's JSX LibraryManagedAttributes treats EVERY prop as optional for
-  // consumers, matching the historical hand-written typings. At runtime only the
-  // default-able props are actually populated.
   static defaultProps: DraggableCoreProps = {
-    allowAnyClick: false, // by default only accept left click
+    allowAnyClick: false,
     allowMobileScroll: false,
     disabled: false,
     enableUserSelectHack: true,
-    onStart: function(){},
-    onDrag: function(){},
-    onStop: function(){},
-    onMouseDown: function(){},
+    onStart: function() {},
+    onDrag: function() {},
+    onStop: function() {},
+    onMouseDown: function() {},
     scale: 1,
   } as unknown as DraggableCoreProps;
 
-  dragging: boolean = false;
-
-  // Used while dragging to determine deltas.
-  lastX: number = NaN;
-  lastY: number = NaN;
-
+  dragging = false;
+  lastX = NaN;
+  lastY = NaN;
   touchIdentifier: number | null | undefined = null;
+  mounted = false;
 
-  mounted: boolean = false;
-
-  componentDidMount() {
+  componentDidMount(): void {
     this.mounted = true;
-    // Touch handlers must be added with {passive: false} to be cancelable.
-    // https://developers.google.com/web/updates/2017/01/scrolling-intervention
-    const thisNode = this.findDOMNode();
-    if (thisNode) {
-      addEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {passive: false});
-    }
+    const node = this.findDOMNode();
+    if (node) node.addEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
   }
 
-  componentWillUnmount() {
+  componentWillUnmount(): void {
     this.mounted = false;
-    // Remove any leftover event handlers. Remove both touch and mouse handlers in case
-    // some browser quirk caused a touch event to fire during a mouse move, or vice versa.
-    const thisNode = this.findDOMNode();
-    if (thisNode) {
-      const {ownerDocument} = thisNode;
-      removeEvent(ownerDocument, eventsFor.mouse.move, this.handleDrag);
-      removeEvent(ownerDocument, eventsFor.touch.move, this.handleDrag);
-      removeEvent(ownerDocument, eventsFor.mouse.stop, this.handleDragStop);
-      removeEvent(ownerDocument, eventsFor.touch.stop, this.handleDragStop);
-      removeEvent(thisNode, eventsFor.touch.start, this.onTouchStart, {passive: false});
-      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(ownerDocument);
-    }
+    const node = this.findDOMNode();
+    if (!node) return;
+    const {ownerDocument} = node;
+    ownerDocument.removeEventListener(eventsFor.mouse.move, this.handleDrag as EventListener, CAPTURE);
+    ownerDocument.removeEventListener(eventsFor.touch.move, this.handleDrag as EventListener, CAPTURE);
+    ownerDocument.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
+    ownerDocument.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
+    node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
+    if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(ownerDocument);
   }
 
-  // React 19 removed ReactDOM.findDOMNode, so nodeRef is now required.
-  // For backward compatibility with React 18 and earlier, we still support findDOMNode if available.
   findDOMNode(): HTMLElement | null {
-    if (this.props?.nodeRef) {
-      return this.props.nodeRef.current;
-    }
-    // ReactDOM.findDOMNode was removed in React 19
+    if (this.props?.nodeRef) return this.props.nodeRef.current;
     const legacyReactDOM = ReactDOM as unknown as {findDOMNode?: (instance: React.Component) => HTMLElement | null};
-    if (typeof legacyReactDOM.findDOMNode === 'function') {
-      return legacyReactDOM.findDOMNode(this);
-    }
-    // In React 19+, nodeRef is required - log a warning via our log utility
-    log(
-      'react-draggable: ReactDOM.findDOMNode is not available in React 19+. ' +
-      'You must provide a nodeRef prop. See: https://github.com/react-grid-layout/react-draggable#noderef'
-    );
+    if (typeof legacyReactDOM.findDOMNode === 'function') return legacyReactDOM.findDOMNode(this);
+    log('react-draggable: ReactDOM.findDOMNode is not available in React 19+. Pass a nodeRef prop.');
     return null;
   }
 
-  handleDragStart: EventHandler<MouseTouchEvent> = (e) => {
-    // Make it possible to attach event handlers on top of this one.
-    this.props.onMouseDown(e);
+  protected _coreScale(): number {
+    return this.props.scale;
+  }
 
-    // Only accept left-clicks. On macOS, ctrl+click is equivalent to right-click.
+  protected _getControlPosition(e: MouseTouchEvent, touchId: number | null | undefined, node: HTMLElement): ControlPosition | null {
+    const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
+    if (!pt) return null;
+    const offsetParent = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
+    const isBody = offsetParent === offsetParent.ownerDocument.body;
+    const rect = isBody ? null : offsetParent.getBoundingClientRect();
+    const scale = this._coreScale();
+    return {
+      x: (pt.clientX + offsetParent.scrollLeft - (rect ? rect.left : 0)) / scale,
+      y: (pt.clientY + offsetParent.scrollTop - (rect ? rect.top : 0)) / scale,
+    };
+  }
+
+  private _createCoreData(node: HTMLElement, x: number, y: number): DraggableData {
+    if (!isNum(this.lastX)) {
+      return {node, deltaX: 0, deltaY: 0, lastX: x, lastY: y, x, y};
+    }
+    return {node, deltaX: x - this.lastX, deltaY: y - this.lastY, lastX: this.lastX, lastY: this.lastY, x, y};
+  }
+
+  protected _onCoreStart(e: MouseTouchEvent, data: DraggableData): void | false {
+    return this.props.onStart(e, data);
+  }
+
+  protected _onCoreDrag(e: MouseTouchEvent, data: DraggableData): void | false {
+    return this.props.onDrag(e, data);
+  }
+
+  protected _onCoreStop(e: MouseTouchEvent, data: DraggableData): void | false {
+    return this.props.onStop(e, data);
+  }
+
+  handleDragStart: EventHandler<MouseTouchEvent> = (e) => {
+    this.props.onMouseDown(e);
     if (!this.props.allowAnyClick && ((typeof e.button === 'number' && e.button !== 0) || e.ctrlKey)) return false;
 
-    // Get nodes. Be sure to grab relative document (could be iframed)
-    const thisNode = this.findDOMNode();
-    if (!thisNode || !thisNode.ownerDocument || !thisNode.ownerDocument.body) {
+    const node = this.findDOMNode();
+    if (!node || !node.ownerDocument || !node.ownerDocument.body) {
       throw new Error('<DraggableCore> not mounted on DragStart!');
     }
-    const {ownerDocument} = thisNode;
+    const {ownerDocument} = node;
 
-    // Short circuit if handle or cancel prop was provided and selector doesn't match.
-    if (this.props.disabled ||
-      (!(e.target instanceof (ownerDocument.defaultView as Window & typeof globalThis).Node)) ||
-      (this.props.handle && !matchesSelectorAndParentsTo(e.target as Node, this.props.handle, thisNode)) ||
-      (this.props.cancel && matchesSelectorAndParentsTo(e.target as Node, this.props.cancel, thisNode))) {
+    if (
+      this.props.disabled ||
+      !(e.target instanceof (ownerDocument.defaultView as Window & typeof globalThis).Node) ||
+      (this.props.handle && !matchesSelectorAndParentsTo(e.target as Node, this.props.handle, node)) ||
+      (this.props.cancel && matchesSelectorAndParentsTo(e.target as Node, this.props.cancel, node))
+    ) {
       return;
     }
 
-    // Prevent scrolling on mobile devices, like ipad/iphone.
-    // Important that this is after handle/cancel.
     if (e.type === 'touchstart' && !this.props.allowMobileScroll) e.preventDefault();
 
-    // Set touch identifier in component state if this is a touch event. This allows us to
-    // distinguish between individual touches on multitouch screens by identifying which
-    // touchpoint was set to this element.
-    const touchIdentifier = getTouchIdentifier(e);
-    this.touchIdentifier = touchIdentifier;
+    const touchId = getTouchIdentifier(e);
+    this.touchIdentifier = touchId;
 
-    // Get the current drag point from the event. This is used as the offset.
-    const position = getControlPosition(e, touchIdentifier, this);
-    if (position == null) return; // not possible but satisfies flow
+    const position = this._getControlPosition(e, touchId, node);
+    if (position == null) return;
     const {x, y} = position;
 
-    // Create an event object with all the data parents need to make a decision here.
-    const coreEvent = createCoreData(this, x, y);
-
+    const coreEvent = this._createCoreData(node, x, y);
     log('DraggableCore: handleDragStart: %j', coreEvent);
+    if (this._onCoreStart(e, coreEvent) === false || !this.mounted) return;
 
-    // Call event handler. If it returns explicit false, cancel.
-    log('calling', this.props.onStart);
-    const shouldUpdate = this.props.onStart(e, coreEvent);
-    if (shouldUpdate === false || this.mounted === false) return;
-
-    // Add a style to the body to disable user-select. This prevents text from
-    // being selected all over the page.
     if (this.props.enableUserSelectHack) addUserSelectStyles(ownerDocument, this.props.nonce);
 
-    // Initiate dragging. Set the current x and y as offsets
-    // so we know how much we've moved during the drag. This allows us
-    // to drag elements around even if they have been moved, without issue.
     this.dragging = true;
     this.lastX = x;
     this.lastY = y;
 
-    // Add events to the document directly so we catch when the user's mouse/touch moves outside of
-    // this element. We use different events depending on whether or not we have detected that this
-    // is a touch-capable device.
-    addEvent(ownerDocument, dragEventFor.move, this.handleDrag);
-    addEvent(ownerDocument, dragEventFor.stop, this.handleDragStop);
+    ownerDocument.addEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
+    ownerDocument.addEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
   };
 
   handleDrag: EventHandler<MouseTouchEvent> = (e) => {
+    const node = this.findDOMNode();
+    if (!node) throw new Error('<DraggableCore>: Unmounted during event!');
 
-    // Get the current drag point from the event. This is used as the offset.
-    const position = getControlPosition(e, this.touchIdentifier, this);
+    const position = this._getControlPosition(e, this.touchIdentifier, node);
     if (position == null) return;
     let {x, y} = position;
 
-    // Snap to grid if prop has been provided
     if (Array.isArray(this.props.grid)) {
-      let deltaX = x - this.lastX, deltaY = y - this.lastY;
-      [deltaX, deltaY] = snapToGrid(this.props.grid, deltaX, deltaY);
-      if (!deltaX && !deltaY) return; // skip useless drag
-      x = this.lastX + deltaX;
-      y = this.lastY + deltaY;
+      const [gx, gy] = this.props.grid;
+      const dx = Math.round((x - this.lastX) / gx) * gx;
+      const dy = Math.round((y - this.lastY) / gy) * gy;
+      if (!dx && !dy) return;
+      x = this.lastX + dx;
+      y = this.lastY + dy;
     }
 
-    const coreEvent = createCoreData(this, x, y);
-
+    const coreEvent = this._createCoreData(node, x, y);
     log('DraggableCore: handleDrag: %j', coreEvent);
-
-    // Call event handler. If it returns explicit false, trigger end.
-    const shouldUpdate = this.props.onDrag(e, coreEvent);
-    if (shouldUpdate === false || this.mounted === false) {
+    if (this._onCoreDrag(e, coreEvent) === false || !this.mounted) {
       this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
       return;
     }
@@ -241,89 +211,63 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
 
   handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
     if (!this.dragging) return;
+    const node = this.findDOMNode();
+    if (!node) throw new Error('<DraggableCore>: Unmounted during event!');
 
-    const position = getControlPosition(e, this.touchIdentifier, this);
+    const position = this._getControlPosition(e, this.touchIdentifier, node);
     if (position == null) return;
     let {x, y} = position;
 
-    // Snap to grid if prop has been provided
     if (Array.isArray(this.props.grid)) {
-      let deltaX = x - this.lastX || 0;
-      let deltaY = y - this.lastY || 0;
-      [deltaX, deltaY] = snapToGrid(this.props.grid, deltaX, deltaY);
-      x = this.lastX + deltaX;
-      y = this.lastY + deltaY;
+      const [gx, gy] = this.props.grid;
+      const dx = Math.round((x - this.lastX || 0) / gx) * gx;
+      const dy = Math.round((y - this.lastY || 0) / gy) * gy;
+      x = this.lastX + dx;
+      y = this.lastY + dy;
     }
 
-    const coreEvent = createCoreData(this, x, y);
+    const coreEvent = this._createCoreData(node, x, y);
+    if (this._onCoreStop(e, coreEvent) === false || !this.mounted) return false;
 
-    // Call event handler
-    const shouldContinue = this.props.onStop(e, coreEvent);
-    if (shouldContinue === false || this.mounted === false) return false;
-
-    const thisNode = this.findDOMNode();
-    if (thisNode) {
-      // Remove user-select hack
-      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(thisNode.ownerDocument);
+    const currentNode = this.findDOMNode();
+    if (currentNode) {
+      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(currentNode.ownerDocument);
+      currentNode.ownerDocument.removeEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
+      currentNode.ownerDocument.removeEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
     }
 
     log('DraggableCore: handleDragStop: %j', coreEvent);
-
-    // Reset the el.
     this.dragging = false;
     this.lastX = NaN;
     this.lastY = NaN;
-
-    if (thisNode) {
-      // Remove event handlers
-      log('DraggableCore: Removing handlers');
-      removeEvent(thisNode.ownerDocument, dragEventFor.move, this.handleDrag);
-      removeEvent(thisNode.ownerDocument, dragEventFor.stop, this.handleDragStop);
-    }
   };
 
   onMouseDown: EventHandler<MouseTouchEvent> = (e) => {
-    dragEventFor = eventsFor.mouse; // on touchscreen laptops we could switch back to mouse
-
+    dragEventFor = eventsFor.mouse;
     return this.handleDragStart(e);
   };
 
   onMouseUp: EventHandler<MouseTouchEvent> = (e) => {
     dragEventFor = eventsFor.mouse;
-
     return this.handleDragStop(e);
   };
 
-  // Same as onMouseDown (start drag), but now consider this a touch device.
   onTouchStart: EventHandler<MouseTouchEvent> = (e) => {
-    // We're on a touch device now, so change the event handlers
     dragEventFor = eventsFor.touch;
-
     return this.handleDragStart(e);
   };
 
   onTouchEnd: EventHandler<MouseTouchEvent> = (e) => {
-    // We're on a touch device now, so change the event handlers
     dragEventFor = eventsFor.touch;
-
     return this.handleDragStop(e);
   };
 
   render(): React.ReactElement {
-    // Reuse the child provided
-    // This makes it flexible to use whatever element is wanted (div, ul, etc)
-    // children is typed as ReactNode for public-API compatibility; Children.only
-    // throws at runtime unless it is exactly one element, so the cast is safe.
-    // oxlint-disable-next-line typescript/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return React.cloneElement(React.Children.only(this.props.children) as React.ReactElement<any>, {
-      // Note: mouseMove handler is attached to document so it will still function
-      // when the user drags quickly and leaves the bounds of the element.
       onMouseDown: this.onMouseDown,
       onMouseUp: this.onMouseUp,
-      // onTouchStart is added on `componentDidMount` so they can be added with
-      // {passive: false}, which allows it to cancel. See
-      // https://developers.google.com/web/updates/2017/01/scrolling-intervention
-      onTouchEnd: this.onTouchEnd
+      onTouchEnd: this.onTouchEnd,
     } as React.Attributes);
   }
 }
