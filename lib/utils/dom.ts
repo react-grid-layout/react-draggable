@@ -9,6 +9,12 @@ export const log =
 const int = (s: string): number => parseInt(s, 10);
 export const isNum = (n: unknown): n is number => typeof n === 'number' && !Number.isNaN(n);
 
+export type BoxInsets = {
+  pl: number, pt: number,
+  ml: number, mt: number, mr: number, mb: number,
+  borderW: number, borderH: number,
+};
+
 export function matchesSelectorAndParentsTo(el: Node, selector: string, baseNode: Node): boolean {
   for (let node: Node | null = el; node; node = node.parentNode) {
     if (typeof (node as Element).matches === 'function' && (node as Element).matches(selector)) return true;
@@ -37,7 +43,7 @@ export function getTouch(e: MouseTouchEvent, id: number): {clientX: number, clie
   }
 }
 
-export function resolveStringBounds(node: HTMLElement, bounds: string): Bounds {
+export function resolveBoundNode(node: HTMLElement, bounds: string): HTMLElement {
   const win = node.ownerDocument.defaultView;
   if (!win) throw new Error('Cannot resolve the owner window of the draggable node.');
   const boundNode = bounds === 'parent'
@@ -46,15 +52,31 @@ export function resolveStringBounds(node: HTMLElement, bounds: string): Bounds {
   if (!(boundNode instanceof win.HTMLElement)) {
     throw new Error(`Bounds selector "${bounds}" could not find an element.`);
   }
+  return boundNode;
+}
+
+export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxInsets {
+  const win = node.ownerDocument.defaultView!;
   const ns = win.getComputedStyle(node);
   const bs = win.getComputedStyle(boundNode);
-  const pl = int(bs.paddingLeft);
-  const pt = int(bs.paddingTop);
   return {
-    left: -node.offsetLeft + pl + int(ns.marginLeft),
-    top: -node.offsetTop + pt + int(ns.marginTop),
-    right: boundNode.clientWidth - pl - node.clientWidth - int(ns.borderLeftWidth) - int(ns.borderRightWidth) - node.offsetLeft - int(ns.marginRight),
-    bottom: boundNode.clientHeight - pt - node.clientHeight - int(ns.borderTopWidth) - int(ns.borderBottomWidth) - node.offsetTop - int(ns.marginBottom),
+    pl: int(bs.paddingLeft),
+    pt: int(bs.paddingTop),
+    ml: int(ns.marginLeft),
+    mt: int(ns.marginTop),
+    mr: int(ns.marginRight),
+    mb: int(ns.marginBottom),
+    borderW: int(ns.borderLeftWidth) + int(ns.borderRightWidth),
+    borderH: int(ns.borderTopWidth) + int(ns.borderBottomWidth),
+  };
+}
+
+export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets): Bounds {
+  return {
+    left: -node.offsetLeft + i.pl + i.ml,
+    top: -node.offsetTop + i.pt + i.mt,
+    right: boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - node.offsetLeft - i.mr,
+    bottom: boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - node.offsetTop - i.mb,
   };
 }
 
@@ -69,7 +91,7 @@ export function addUserSelectStyles(doc: Document | null | undefined, nonce?: st
     el.id = 'react-draggable-style-el';
     const n = nonce ?? (typeof __webpack_nonce__ !== 'undefined' ? __webpack_nonce__ : undefined);
     if (n) el.setAttribute('nonce', n);
-    el.innerHTML =
+    el.textContent =
       `.${USER_SELECT_CLASS} *::-moz-selection {all: inherit;}\n` +
       `.${USER_SELECT_CLASS} *::selection {all: inherit;}\n`;
     doc.getElementsByTagName('head')[0].appendChild(el);

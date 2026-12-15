@@ -1,5 +1,6 @@
 import * as React from 'react';
-import {getTranslation, isNum, log, resolveStringBounds} from './utils/dom';
+import {computeBounds, getTranslation, isNum, log, readBoxInsets, resolveBoundNode} from './utils/dom';
+import type {BoxInsets} from './utils/dom';
 import DraggableCore, {noop} from './DraggableCore';
 import type {
   ControlPosition,
@@ -34,6 +35,8 @@ export type DraggableProps = DraggableCoreProps & DraggableDefaultProps & {
   position: ControlPosition,
 };
 
+const normTransform = (s: string): string => s.replace(/\s+/g, '');
+
 class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   declare props: DraggableProps;
 
@@ -61,16 +64,19 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     return null;
   }
 
-  // Live drag coordinates mutated directly onto the DOM during mousemove to avoid
-  // per-frame React reconciliation; committed back to React state on drag stop.
   private _x: number;
   private _y: number;
   private _slackX = 0;
   private _slackY = 0;
   private _lastPropPos: ControlPosition | null;
-  private _boundsCache: Bounds | null = null;
-  private _boundsKey: string | null = null;
+  private _isHostChild = true;
+  private _directDOM = true;
   private _lastTransform = '';
+  // Cached CSS box insets (padding/margin/border) for string bounds when onDrag is a noop.
+  // Live geometry (clientWidth/clientHeight/offsetLeft/offsetTop) is always read fresh.
+  private _insetsCache: BoxInsets | null = null;
+  private _boundNodeCache: HTMLElement | null = null;
+  private _boundsKey: string | null = null;
 
   constructor(props: DraggableProps) {
     super(props);
@@ -102,11 +108,13 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
 
   override componentWillUnmount(): void {
     super.componentWillUnmount();
+    this._clearBoundsCache();
     if (this.state.dragging) this.setState({dragging: false});
   }
 
-  protected override _onGeomInvalidate(): void {
-    this._boundsCache = null;
+  private _clearBoundsCache(): void {
+    this._insetsCache = null;
+    this._boundNodeCache = null;
     this._boundsKey = null;
   }
 
@@ -131,6 +139,23 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     else node.style.transform = val;
   }
 
+  private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
+    if (typeof bounds !== 'string') return bounds;
+    // When user supplies onDrag, layout/CSS/DOM can change inside the callback,
+    // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
+    if (this.props.onDrag !== noop) {
+      const bn = resolveBoundNode(node, bounds);
+      return computeBounds(node, bn, readBoxInsets(node, bn));
+    }
+    if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
+      const bn = resolveBoundNode(node, bounds);
+      this._boundNodeCache = bn;
+      this._insetsCache = readBoxInsets(node, bn);
+      this._boundsKey = bounds;
+    }
+    return computeBounds(node, this._boundNodeCache, this._insetsCache);
+  }
+
   protected override _emitStart(
     e: MouseTouchEvent,
     node: HTMLElement,
@@ -146,8 +171,16 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       const data = {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y};
       if (this.props.onStart(e, data) === false) return false;
     }
-    this._boundsCache = null;
-    this._boundsKey = null;
+    this._clearBoundsCache();
+    // Direct DOM mutation is safe for host elements and custom components that forward
+    // style.transform unmodified to `node`. If a custom component composes or redirects
+    // transform (e.g. `rotate(...)`, `rem`, or inner child), fall back to React state.
+    if (this._isHostChild) {
+      this._directDOM = true;
+    } else {
+      const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
+      this._directDOM = normTransform(actual) === normTransform(this._lastTransform);
+    }
     this.setState({dragging: true, dragged: true});
   }
 
@@ -174,16 +207,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (bounds) {
       const origX = x;
       const origY = y;
-      let resolved: Bounds;
-      if (typeof bounds === 'string') {
-        if (!this._boundsCache || this._boundsKey !== bounds) {
-          this._boundsCache = resolveStringBounds(node, bounds);
-          this._boundsKey = bounds;
-        }
-        resolved = this._boundsCache;
-      } else {
-        resolved = bounds;
-      }
+      const resolved = this._resolveBounds(node, bounds);
       x += this._slackX;
       y += this._slackY;
       if (isNum(resolved.right)) x = Math.min(x, resolved.right);
@@ -196,19 +220,21 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       dy = y - this._y;
     }
 
-    const prevPropPos = this._lastPropPos;
     if (this.props.onDrag !== noop) {
       if (this.props.onDrag(e, {node, x, y, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false) {
         return false;
       }
     }
 
-    if (this.mounted && this.state.prevPropsPosition === prevPropPos) {
-      this._x = x;
-      this._y = y;
-      this._slackX = slackX;
-      this._slackY = slackY;
+    if (!this.mounted) return;
+    this._x = x;
+    this._y = y;
+    this._slackX = slackX;
+    this._slackY = slackY;
+    if (this._directDOM) {
       this._applyTransform(node, x, y, true);
+    } else {
+      this.setState({x, y, slackX, slackY});
     }
   }
 
@@ -231,13 +257,16 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       }
     }
 
+    this._clearBoundsCache();
     this._slackX = 0;
     this._slackY = 0;
     if (this.props.position) {
       this._x = this.props.position.x;
       this._y = this.props.position.y;
     }
-    this._applyTransform(node, this._x, this._y, false);
+    if (this._directDOM) {
+      this._applyTransform(node, this._x, this._y, false);
+    }
     this.setState({dragging: false, x: this._x, y: this._y, slackX: 0, slackY: 0});
   }
 
@@ -259,6 +288,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     const ty = (axis === 'both' || axis === 'y') && draggable ? this._y : valid.y;
 
     const onlyChild = React.Children.only(children) as ReactElement<{className?: string, style?: React.CSSProperties}>;
+    this._isHostChild = typeof onlyChild.type === 'string';
+
     let className = onlyChild.props.className || '';
     if (defaultClassName) className = className ? `${className} ${defaultClassName}` : defaultClassName;
     if (this.state.dragging && defaultClassNameDragging) className = className ? `${className} ${defaultClassNameDragging}` : defaultClassNameDragging;

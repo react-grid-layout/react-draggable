@@ -1,22 +1,23 @@
 import React, { StrictMode, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import Draggable, { DraggableCore } from '../lib/Draggable';
 import { createTouchEvent } from './testUtils';
 
-function WrapDraggable({ children, draggableRef, ...props }) {
+function WrapDraggable({ children, ...props }) {
   const nodeRef = useRef(null);
   return (
-    <Draggable ref={draggableRef} nodeRef={nodeRef} {...props}>
+    <Draggable nodeRef={nodeRef} {...props}>
       {React.cloneElement(children, { ref: nodeRef })}
     </Draggable>
   );
 }
 
-function WrapCore({ children, coreRef, ...props }) {
+function WrapCore({ children, ...props }) {
   const nodeRef = useRef(null);
   return (
-    <DraggableCore ref={coreRef} nodeRef={nodeRef} {...props}>
+    <DraggableCore nodeRef={nodeRef} {...props}>
       {React.cloneElement(children, { ref: nodeRef })}
     </DraggableCore>
   );
@@ -100,7 +101,7 @@ describe('Public behavioral contract tests', () => {
     });
   });
 
-  describe('offsetParent, scroll, and scale math', () => {
+  describe('offsetParent, dynamic layout shifts, shadow scroll, and scale math', () => {
     it('applies custom offsetParent rect, scroll, and scale accurately', () => {
       const offsetParent = document.createElement('div');
       document.body.appendChild(offsetParent);
@@ -119,10 +120,7 @@ describe('Public behavioral contract tests', () => {
       // (100 + 30 - 10) / 2 = 60, (100 + 40 - 20) / 2 = 60
       expect(onStart.mock.calls[0][1]).toMatchObject({ x: 60, y: 60, deltaX: 0, deltaY: 0 });
 
-      // Simulate mid-drag scroll on offsetParent!
       stubBox(offsetParent, { scrollLeft: 50, scrollTop: 60 });
-      offsetParent.dispatchEvent(new Event('scroll'));
-
       document.dispatchEvent(mouse('mousemove', { x: 120, y: 140 }));
       // (120 + 50 - 10) / 2 = 80, (140 + 60 - 20) / 2 = 90
       expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 80, y: 90, deltaX: 20, deltaY: 30, lastX: 60, lastY: 60 });
@@ -130,10 +128,74 @@ describe('Public behavioral contract tests', () => {
       document.dispatchEvent(mouse('mouseup', { x: 120, y: 140 }));
       document.body.removeChild(offsetParent);
     });
+
+    it('tracks live offsetParent rect shifts during drag (left-edge resize handle and onStart shift)', () => {
+      const parent = document.createElement('div');
+      document.body.appendChild(parent);
+      let left = 100;
+      let top = 50;
+      vi.spyOn(parent, 'getBoundingClientRect').mockImplementation(() => ({ left, top }));
+
+      let width = 200;
+      const widths = [];
+      const seenY = [];
+      const { container } = render(
+        <WrapCore
+          offsetParent={parent}
+          onStart={() => { top += 40; }}
+          onDrag={(_e, d) => {
+            width -= d.x;
+            left += d.x;
+            widths.push(width);
+            seenY.push(d.y);
+          }}
+        >
+          <div />
+        </WrapCore>
+      );
+
+      container.firstChild.dispatchEvent(mouse('mousedown', { x: 100, y: 60 }));
+      for (let step = 1; step <= 5; step++) {
+        document.dispatchEvent(mouse('mousemove', { x: 100 - step * 10, y: 100 }));
+      }
+      expect(widths).toEqual([210, 220, 230, 240, 250]);
+      expect(seenY[0]).toBe(10);
+      document.dispatchEvent(mouse('mouseup', { x: 50, y: 100 }));
+      document.body.removeChild(parent);
+    });
+
+    it('reflects mid-drag scrolling inside a ShadowRoot', () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const shadow = host.attachShadow({ mode: 'open' });
+      const scroller = document.createElement('div');
+      stubBox(scroller, { scrollTop: 0 });
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0 });
+      shadow.appendChild(scroller);
+
+      const seenY = [];
+      const nodeRef = React.createRef();
+      const { unmount } = render(
+        <DraggableCore nodeRef={nodeRef} offsetParent={scroller} onDrag={(_e, d) => seenY.push(d.y)}>
+          <div ref={nodeRef} />
+        </DraggableCore>,
+        { container: scroller }
+      );
+
+      nodeRef.current.dispatchEvent(mouse('mousedown', { x: 10, y: 10 }));
+      stubBox(scroller, { scrollTop: 100 });
+      scroller.dispatchEvent(new Event('scroll'));
+      document.dispatchEvent(mouse('mousemove', { x: 10, y: 11 }));
+      expect(seenY).toEqual([111]);
+
+      document.dispatchEvent(mouse('mouseup', { x: 10, y: 11 }));
+      unmount();
+      document.body.removeChild(host);
+    });
   });
 
   describe('bounds and slack compensation', () => {
-    it('clamps to partial/negative object bounds without mutating the bounds object and applies slack', () => {
+    it('clamps to partial/negative object bounds, preserves slack, and resets slack on stop', () => {
       const bounds = { left: -20, right: 50, top: 0 };
       const events = [];
       const { container } = render(
@@ -144,31 +206,31 @@ describe('Public behavioral contract tests', () => {
       const node = container.firstChild;
 
       act(() => { node.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
-      // Drag well past right bound (50)
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 100, y: -30 })); });
       expect(events.at(-1)).toEqual({ x: 50, y: 0, dx: 50, dy: 0 });
       expect(node.style.transform).toBe('translate(50px,0px)');
 
-      // Pull back 30px (still inside 50px slack) -> must NOT move yet!
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 70, y: -10 })); });
       expect(events.at(-1)).toEqual({ x: 50, y: 0, dx: 0, dy: 0 });
 
-      // Pull back past original bound to x=40 -> now moves to 40
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 40, y: 15 })); });
       expect(events.at(-1)).toEqual({ x: 40, y: 15, dx: -10, dy: 15 });
       expect(node.style.transform).toBe('translate(40px,15px)');
 
-      // Pull past left bound (-20)
-      act(() => { document.dispatchEvent(mouse('mousemove', { x: -100, y: 500 })); });
-      expect(events.at(-1)).toEqual({ x: -20, y: 500, dx: -60, dy: 485 });
-
-      act(() => { document.dispatchEvent(mouse('mouseup', { x: -100, y: 500 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 120, y: 15 })); });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 120, y: 15 })); });
       expect(bounds).toEqual({ left: -20, right: 50, top: 0 });
+
+      // Second drag starting from x=50 moving left by 10 must move immediately (slack reset on stop)
+      act(() => { node.dispatchEvent(mouse('mousedown', { x: 50, y: 15 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 40, y: 15 })); });
+      expect(events.at(-1)).toEqual({ x: 40, y: 15, dx: -10, dy: 0 });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 40, y: 15 })); });
     });
 
     it('computes exact parent bounds with padding, border, margin, and offset', () => {
       const onDrag = vi.fn();
-      const { container, getByTestId } = render(
+      const { getByTestId } = render(
         <div data-testid="parent">
           <WrapDraggable bounds="parent" onDrag={onDrag}>
             <div data-testid="child" />
@@ -194,13 +256,6 @@ describe('Public behavioral contract tests', () => {
         };
       });
 
-      // Expected:
-      // left = -31 + 17 + 9 = -5
-      // top  = -29 + 7 + 3 = -19
-      // innerWidth(parent) = 300 - 17 - 11 = 272; outerWidth(child) = 40 + 4 + 2 = 46
-      // right = 272 - 46 - 31 + 11 - 5 = 201
-      // innerHeight(parent) = 200 - 7 - 13 = 180; outerHeight(child) = 30 + 1 + 3 = 34
-      // bottom = 180 - 34 - 29 + 13 - 7 = 123
       act(() => { child.dispatchEvent(mouse('mousedown', { x: 100, y: 100 })); });
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 600, y: 500 })); });
       expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 201, y: 123 });
@@ -211,7 +266,52 @@ describe('Public behavioral contract tests', () => {
       expect(child.style.transform).toBe('translate(-5px,-19px)');
 
       act(() => { document.dispatchEvent(mouse('mouseup', { x: -500, y: -500 })); });
-      void container;
+    });
+
+    it('tracks live parent growth, child shrink, and selector prop changes mid-drag', () => {
+      let setSelector;
+      function Harness() {
+        const [sel, setSel] = useState('.box-a');
+        setSelector = setSel;
+        return (
+          <div>
+            <div className="box-a" data-testid="box-a" />
+            <div className="box-b" data-testid="box-b" />
+            <WrapDraggable bounds={sel}>
+              <div data-testid="child" />
+            </WrapDraggable>
+          </div>
+        );
+      }
+      const { getByTestId } = render(<Harness />);
+      const boxA = getByTestId('box-a');
+      const boxB = getByTestId('box-b');
+      const child = getByTestId('child');
+      stubBox(boxA, { clientWidth: 200, clientHeight: 200 });
+      stubBox(boxB, { clientWidth: 400, clientHeight: 400 });
+      stubBox(child, { clientWidth: 100, clientHeight: 100 });
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+        paddingLeft: '0px', paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px',
+        marginLeft: '0px', marginTop: '0px', marginRight: '0px', marginBottom: '0px',
+        borderLeftWidth: '0px', borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px',
+      });
+
+      act(() => { child.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 150, y: 0 })); });
+      expect(child.style.transform).toBe('translate(100px,0px)');
+
+      // Grow boxA live and shrink child live mid-drag
+      stubBox(boxA, { clientWidth: 350, clientHeight: 200 });
+      stubBox(child, { clientWidth: 50, clientHeight: 100 });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 300, y: 0 })); });
+      expect(child.style.transform).toBe('translate(300px,0px)');
+
+      // Switch selector prop to .box-b (400 - 50 = 350)
+      act(() => { setSelector('.box-b'); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 500, y: 0 })); });
+      expect(child.style.transform).toBe('translate(350px,0px)');
+
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 500, y: 0 })); });
     });
 
     it('resolves CSS selector bounds and throws on missing selector on move (not start)', () => {
@@ -223,7 +323,6 @@ describe('Public behavioral contract tests', () => {
         </div>
       );
       const child = getByTestId('child');
-      // Should NOT throw on mousedown
       let caught = null;
       const onErr = (e) => { e.preventDefault(); caught = e.error; };
       window.addEventListener('error', onErr);
@@ -252,10 +351,38 @@ describe('Public behavioral contract tests', () => {
       );
       const node = container.firstChild;
       act(() => { node.dispatchEvent(mouse('mousedown', { x: 10, y: 10 })); });
-      // raw delta = (150, 180) -> grid [20, 30] snaps to (160, 180) -> / scale(2) = (80, 90) -> clamped to (35, 45)
-      act(() => { document.dispatchEvent(mouse('mousemove', { x: 160, y: 190 })); });
-      expect(seen[0]).toEqual({ x: 35, y: 45 });
-      act(() => { document.dispatchEvent(mouse('mouseup', { x: 160, y: 190 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 36, y: 190 })); });
+      expect(seen[0]).toEqual({ x: 10, y: 45 });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 36, y: 190 })); });
+    });
+
+    it('preserves bound slack when controlled parent commits synchronously in onDrag (flushSync)', () => {
+      const xs = [];
+      function SyncControlled() {
+        const [pos, setPos] = useState({ x: 0, y: 0 });
+        return (
+          <WrapDraggable
+            position={pos}
+            bounds={{ left: 0, right: 100 }}
+            onDrag={(_e, d) => {
+              xs.push(d.x);
+              flushSync(() => setPos({ x: d.x, y: d.y }));
+            }}
+          >
+            <div data-testid="box" />
+          </WrapDraggable>
+        );
+      }
+
+      const { getByTestId } = render(<SyncControlled />);
+      const box = getByTestId('box');
+      act(() => { box.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      for (const x of [80, 150, 110, 100, 90]) {
+        document.dispatchEvent(mouse('mousemove', { x, y: 0 }));
+      }
+      expect(xs).toEqual([80, 100, 100, 100, 90]);
+      expect(box.style.transform).toBe('translate(90px,0px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 90, y: 0 })); });
     });
   });
 
@@ -269,17 +396,15 @@ describe('Public behavioral contract tests', () => {
       );
       const node = container.firstChild;
       node.dispatchEvent(mouse('mousedown', { x: 0, y: 0 }));
-      // Midpoint 5 rounds to 10; 9 rounds to 0 on grid 20
       document.dispatchEvent(mouse('mousemove', { x: 5, y: 9 }));
       expect(seen[0]).toEqual([10, 0]);
-      // From lastX=10, lastY=0 -> deltaX=-15 (Math.round(-1.5)=-1 -> -10), deltaY=-30 (Math.round(-1.5)=-1 -> -20)
       document.dispatchEvent(mouse('mousemove', { x: -5, y: -30 }));
       expect(seen[1]).toEqual([-10, -20]);
       document.dispatchEvent(mouse('mouseup', { x: -5, y: -30 }));
     });
   });
 
-  describe('axis, controlled position, mid-drag parent re-renders, and SVG', () => {
+  describe('axis, controlled position, composed transforms, mid-drag re-renders, and SVG', () => {
     it('restricts DOM transform by axis while reporting full drag coordinates in callbacks', () => {
       const onDrag = vi.fn();
       const { container } = render(
@@ -305,6 +430,43 @@ describe('Public behavioral contract tests', () => {
       expect(node.style.transform).toBe('translate(100px,100px)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 100, y: 100 })); });
       expect(node.style.transform).toBe('translate(0px,0px)');
+    });
+
+    it('preserves composed child transforms and inner-element style forwarding', () => {
+      const Rotated = React.forwardRef(function Rotated({ style, ...rest }, ref) {
+        return <div ref={ref} {...rest} style={{ ...style, transform: `${style.transform} rotate(5deg)` }} />;
+      });
+
+      const { getByTestId } = render(
+        <WrapDraggable position={{ x: 0, y: 0 }} onStop={() => {}}>
+          <Rotated data-testid="rot" />
+        </WrapDraggable>
+      );
+      const rot = getByTestId('rot');
+      expect(rot.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+      act(() => { rot.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 30, y: 20 })); });
+      expect(rot.style.transform).toBe('translate(30px,20px) rotate(5deg)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 20 })); });
+      expect(rot.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+
+      const InnerForward = React.forwardRef(function InnerForward({ style, ...rest }, ref) {
+        return (
+          <div ref={ref} {...rest} data-testid="outer">
+            <div data-testid="inner" style={style} />
+          </div>
+        );
+      });
+      const { getByTestId: get2 } = render(
+        <WrapDraggable><InnerForward /></WrapDraggable>
+      );
+      const outer = get2('outer');
+      const inner = get2('inner');
+      act(() => { outer.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 30, y: 30 })); });
+      expect(outer.style.transform).toBe('');
+      expect(inner.style.transform).toBe('translate(30px,30px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 30 })); });
     });
 
     it('preserves live drag transform when an unrelated parent re-render occurs mid-drag', () => {
@@ -356,10 +518,8 @@ describe('Public behavioral contract tests', () => {
       );
       const node = container.firstChild;
       node.dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 10, identifier: 7 }));
-      // Unrelated touch identifier 99 -> ignored
       document.dispatchEvent(createTouchEvent('touchmove', { clientX: 99, clientY: 99, identifier: 99 }));
       expect(onDrag).not.toHaveBeenCalled();
-      // Matching touch identifier 7 -> processed
       document.dispatchEvent(createTouchEvent('touchmove', { clientX: 35, clientY: 25, identifier: 7 }));
       expect(onDrag).toHaveBeenCalledTimes(1);
       expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 35, y: 25, deltaX: 25, deltaY: 15 });

@@ -19,8 +19,6 @@ const eventsFor = {
 
 let dragEventFor = eventsFor.mouse;
 const CAPTURE: AddEventListenerOptions = {capture: true};
-const PASSIVE_CAPTURE: AddEventListenerOptions = {capture: true, passive: true};
-const PASSIVE: AddEventListenerOptions = {passive: true};
 const TOUCH_START_OPTS: AddEventListenerOptions = {capture: true, passive: false};
 export const noop = (): void => {};
 
@@ -74,19 +72,6 @@ export default class DraggableCore<
 
   protected _applyCoreScale = true;
 
-  // Cached offsetParent origin (scrollLeft - rect.left, scrollTop - rect.top) during drag.
-  private _geomDirty = true;
-  private _cachedOffsetProp: HTMLElement | undefined = undefined;
-  private _originX = 0;
-  private _originY = 0;
-
-  private _invalidateGeom = (): void => {
-    this._geomDirty = true;
-    this._onGeomInvalidate();
-  };
-
-  protected _onGeomInvalidate(): void {}
-
   componentDidMount(): void {
     this.mounted = true;
     const node = this.findDOMNode();
@@ -95,9 +80,6 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
-    this._geomDirty = true;
-    this._cachedOffsetProp = undefined;
-    this._onGeomInvalidate();
     const node = this.findDOMNode();
     if (!node) return;
     const doc = node.ownerDocument;
@@ -105,14 +87,8 @@ export default class DraggableCore<
     doc.removeEventListener(eventsFor.touch.move, this.handleDrag as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
-    this._detachGeomListeners(doc);
     node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
     if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
-  }
-
-  private _detachGeomListeners(doc: Document): void {
-    doc.removeEventListener('scroll', this._invalidateGeom, PASSIVE_CAPTURE);
-    doc.defaultView?.removeEventListener('resize', this._invalidateGeom, PASSIVE);
   }
 
   findDOMNode(): HTMLElement | null {
@@ -123,55 +99,48 @@ export default class DraggableCore<
     return null;
   }
 
-  private _refreshOrigin(node: HTMLElement): void {
-    this._cachedOffsetProp = this.props.offsetParent;
+  private _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
     const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
-    this._originX = op.scrollLeft - (rect ? rect.left : 0);
-    this._originY = op.scrollTop - (rect ? rect.top : 0);
-    this._geomDirty = !this.dragging;
+    const scale = this._applyCoreScale ? this.props.scale : 1;
+    return [
+      (pt.clientX + op.scrollLeft - (rect ? rect.left : 0)) / scale,
+      (pt.clientY + op.scrollTop - (rect ? rect.top : 0)) / scale,
+    ];
+  }
+
+  private _callHandler(
+    fn: DraggableEventHandler,
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number
+  ): void | false {
+    if (fn === noop) return;
+    const isStart = !isNum(this.lastX);
+    return fn(e, {
+      node,
+      deltaX: isStart ? 0 : dx,
+      deltaY: isStart ? 0 : dy,
+      lastX: isStart ? x : this.lastX,
+      lastY: isStart ? y : this.lastY,
+      x,
+      y,
+    });
   }
 
   protected _emitStart(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
-    if (this.props.onStart === noop) return;
-    const isStart = !isNum(this.lastX);
-    return this.props.onStart(e, {
-      node,
-      deltaX: isStart ? 0 : dx,
-      deltaY: isStart ? 0 : dy,
-      lastX: isStart ? x : this.lastX,
-      lastY: isStart ? y : this.lastY,
-      x,
-      y,
-    });
+    return this._callHandler(this.props.onStart, e, node, x, y, dx, dy);
   }
 
   protected _emitDrag(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
-    if (this.props.onDrag === noop) return;
-    const isStart = !isNum(this.lastX);
-    return this.props.onDrag(e, {
-      node,
-      deltaX: isStart ? 0 : dx,
-      deltaY: isStart ? 0 : dy,
-      lastX: isStart ? x : this.lastX,
-      lastY: isStart ? y : this.lastY,
-      x,
-      y,
-    });
+    return this._callHandler(this.props.onDrag, e, node, x, y, dx, dy);
   }
 
   protected _emitStop(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
-    if (this.props.onStop === noop) return;
-    const isStart = !isNum(this.lastX);
-    return this.props.onStop(e, {
-      node,
-      deltaX: isStart ? 0 : dx,
-      deltaY: isStart ? 0 : dy,
-      lastX: isStart ? x : this.lastX,
-      lastY: isStart ? y : this.lastY,
-      x,
-      y,
-    });
+    return this._callHandler(this.props.onStop, e, node, x, y, dx, dy);
   }
 
   handleDragStart: EventHandler<MouseTouchEvent> = (e) => {
@@ -199,12 +168,7 @@ export default class DraggableCore<
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
-    this._geomDirty = true;
-    this._refreshOrigin(node);
-    const scale = this._applyCoreScale ? this.props.scale : 1;
-    const x = (pt.clientX + this._originX) / scale;
-    const y = (pt.clientY + this._originY) / scale;
-
+    const [x, y] = this._readPoint(pt, node);
     const isStart = !isNum(this.lastX);
     log('DraggableCore: handleDragStart: %j', {x, y});
     if (this._emitStart(e, node, x, y, isStart ? 0 : x - this.lastX, isStart ? 0 : y - this.lastY) === false || !this.mounted) {
@@ -214,14 +178,11 @@ export default class DraggableCore<
     if (this.props.enableUserSelectHack) addUserSelectStyles(doc, this.props.nonce);
 
     this.dragging = true;
-    this._geomDirty = false;
     this.lastX = x;
     this.lastY = y;
 
     doc.addEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
     doc.addEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
-    doc.addEventListener('scroll', this._invalidateGeom, PASSIVE_CAPTURE);
-    doc.defaultView?.addEventListener('resize', this._invalidateGeom, PASSIVE);
   };
 
   private _step(e: MouseTouchEvent, isStop: boolean): void | false {
@@ -232,12 +193,7 @@ export default class DraggableCore<
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
-    if (this._geomDirty || this._cachedOffsetProp !== this.props.offsetParent) {
-      this._refreshOrigin(node);
-    }
-    const scale = this._applyCoreScale ? this.props.scale : 1;
-    let x = (pt.clientX + this._originX) / scale;
-    let y = (pt.clientY + this._originY) / scale;
+    let [x, y] = this._readPoint(pt, node);
     let dx = x - this.lastX;
     let dy = y - this.lastY;
 
@@ -268,15 +224,11 @@ export default class DraggableCore<
       if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
       doc.removeEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
       doc.removeEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
-      this._detachGeomListeners(doc);
     }
 
     this.dragging = false;
     this.lastX = NaN;
     this.lastY = NaN;
-    this._geomDirty = true;
-    this._cachedOffsetProp = undefined;
-    this._onGeomInvalidate();
   }
 
   handleDrag: EventHandler<MouseTouchEvent> = (e) => this._step(e, false);
