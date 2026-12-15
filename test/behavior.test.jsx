@@ -448,18 +448,28 @@ describe('Public behavioral contract tests', () => {
         return <div ref={ref} {...rest} style={{ ...style, transform: `${style.transform} rotate(5deg)` }} />;
       });
 
-      const { getByTestId } = render(
-        <WrapDraggable position={{ x: 0, y: 0 }} onStop={() => {}}>
-          <Rotated data-testid="rot" />
-        </WrapDraggable>
-      );
+      let setRotPos;
+      function RotatedHarness() {
+        const [pos, setPos] = useState({ x: 0, y: 0 });
+        setRotPos = setPos;
+        return (
+          <WrapDraggable position={pos} onStop={() => {}}>
+            <Rotated data-testid="rot" />
+          </WrapDraggable>
+        );
+      }
+
+      const { getByTestId } = render(<RotatedHarness />);
       const rot = getByTestId('rot');
       expect(rot.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+      // Idle controlled position update before any drag must preserve rotation
+      act(() => { setRotPos({ x: 20, y: 30 }); });
+      expect(rot.style.transform).toBe('translate(20px,30px) rotate(5deg)');
       act(() => { rot.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 30, y: 20 })); });
-      expect(rot.style.transform).toBe('translate(30px,20px) rotate(5deg)');
+      expect(rot.style.transform).toBe('translate(50px,50px) rotate(5deg)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 20 })); });
-      expect(rot.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+      expect(rot.style.transform).toBe('translate(20px,30px) rotate(5deg)');
 
       const InnerForward = React.forwardRef(function InnerForward({ style, ...rest }, ref) {
         return (
@@ -468,18 +478,25 @@ describe('Public behavioral contract tests', () => {
           </div>
         );
       });
-      const { getByTestId: get2 } = render(
-        <WrapDraggable><InnerForward /></WrapDraggable>
-      );
+      let setInnerPos;
+      function InnerHarness() {
+        const [pos, setPos] = useState({ x: 0, y: 0 });
+        setInnerPos = setPos;
+        return <WrapDraggable position={pos} onStop={() => {}}><InnerForward /></WrapDraggable>;
+      }
+      const { getByTestId: get2 } = render(<InnerHarness />);
       const outer = get2('outer');
       const inner = get2('inner');
+      act(() => { setInnerPos({ x: 20, y: 30 }); });
+      expect(outer.style.transform).toBe('');
+      expect(inner.style.transform).toBe('translate(20px,30px)');
       act(() => { outer.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 30, y: 30 })); });
       expect(outer.style.transform).toBe('');
-      expect(inner.style.transform).toBe('translate(30px,30px)');
+      expect(inner.style.transform).toBe('translate(50px,60px)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 30 })); });
       expect(outer.style.transform).toBe('');
-      expect(inner.style.transform).toBe('translate(30px,30px)');
+      expect(inner.style.transform).toBe('translate(20px,30px)');
 
       const TiltOnDrag = React.forwardRef(function TiltOnDrag({ style, className, ...rest }, ref) {
         const dragging = (className || '').includes('react-draggable-dragging');
@@ -499,6 +516,49 @@ describe('Public behavioral contract tests', () => {
       expect(tilt.style.transform).toBe('translate(40px,40px) rotate(5deg)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 40, y: 40 })); });
       expect(tilt.style.transform).toBe('translate(40px,40px)');
+
+      // Tilt-on-drag with synchronous controlled commit in onDrag (flushSync / React 16-17)
+      function SyncTiltHarness() {
+        const [pos, setPos] = useState({ x: 0, y: 0 });
+        return (
+          <WrapDraggable position={pos} onDrag={(_e, d) => flushSync(() => setPos({ x: d.x, y: d.y }))}>
+            <TiltOnDrag data-testid="sync-tilt" />
+          </WrapDraggable>
+        );
+      }
+      const { getByTestId: get4 } = render(<SyncTiltHarness />);
+      const syncTilt = get4('sync-tilt');
+      act(() => { syncTilt.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      expect(syncTilt.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+      document.dispatchEvent(mouse('mousemove', { x: 30, y: 40 }));
+      expect(syncTilt.style.transform).toBe('translate(30px,40px) rotate(5deg)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 40 })); });
+      expect(syncTilt.style.transform).toBe('translate(30px,40px)');
+
+      // Lagging controlled position matching React's last memoized transform still resyncs DOM
+      let setLagPos;
+      let bumpLag;
+      function LaggingHarness() {
+        const [pos, setPos] = useState({ x: 0, y: 0 });
+        const [tick, setTick] = useState(0);
+        setLagPos = setPos;
+        bumpLag = () => setTick((t) => t + 1);
+        return (
+          <WrapDraggable position={pos} onStop={() => {}}>
+            <div data-testid="lag" data-tick={tick} />
+          </WrapDraggable>
+        );
+      }
+      const { getByTestId: get5 } = render(<LaggingHarness />);
+      const lag = get5('lag');
+      act(() => { lag.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 20, y: 0 })); });
+      act(() => { bumpLag(); }); // React memoizes translate(20px,0px)
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 60, y: 0 })); });
+      expect(lag.style.transform).toBe('translate(60px,0px)');
+      act(() => { setLagPos({ x: 20, y: 0 }); }); // matches React memoizedProps -> componentDidUpdate resyncs DOM
+      expect(lag.style.transform).toBe('translate(20px,0px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 60, y: 0 })); });
     });
 
     it('preserves live drag transform when an unrelated parent re-render occurs mid-drag', () => {

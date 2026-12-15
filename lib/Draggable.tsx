@@ -72,6 +72,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   private _isHostChild = true;
   private _directDOM = true;
   private _lastTransform = '';
+  private _directWritten: string | null = null;
   // Cached CSS box insets (padding/margin/border) for string bounds when onDrag is a noop.
   // Live geometry (clientWidth/clientHeight/offsetLeft/offsetTop) is always read fresh.
   private _insetsCache: BoxInsets | null = null;
@@ -113,12 +114,21 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   }
 
   override componentDidUpdate(_prevProps: Partial<DraggableProps>, prevState: DraggableState): void {
-    if (this._directDOM && this.state.prevPropsPosition !== prevState.prevPropsPosition) {
-      const node = this.findDOMNode();
-      if (node) {
-        if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
-        else node.style.transform = this._lastTransform;
-      }
+    const written = this._directWritten;
+    if (written === null) return;
+    const node = this.findDOMNode();
+    if (!node) {
+      this._directWritten = null;
+      return;
+    }
+    const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
+    const stillAtDirect = normTransform(actual) === normTransform(written);
+    if (this.state.prevPropsPosition !== prevState.prevPropsPosition && stillAtDirect) {
+      if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
+      else node.style.transform = this._lastTransform;
+      this._directWritten = null;
+    } else if (!stillAtDirect) {
+      this._directWritten = null;
     }
   }
 
@@ -151,6 +161,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
     if (val === this._lastTransform) return;
     this._lastTransform = val;
+    this._directWritten = dragging ? val : null;
     if (this.state.isElementSVG) node.setAttribute('transform', val);
     else node.style.transform = val;
   }
@@ -188,6 +199,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       if (this.props.onStart(e, data) === false) return false;
     }
     this._clearBoundsCache();
+    this._directWritten = null;
     this._directDOM = this._canDirectDOM(node);
     this.setState({dragging: true, dragged: true});
   }
@@ -239,9 +251,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._y = y;
     this._slackX = slackX;
     this._slackY = slackY;
-    if (this._directDOM && !this._isHostChild && !this._canDirectDOM(node)) {
-      this._directDOM = false;
-    }
+    this._directDOM &&= this._canDirectDOM(node);
     if (this._directDOM) {
       this._applyTransform(node, x, y, true);
     } else {
@@ -275,9 +285,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._x = this.props.position.x;
       this._y = this.props.position.y;
     }
-    if (this._directDOM && !this._isHostChild && !this._canDirectDOM(node)) {
-      this._directDOM = false;
-    }
+    this._directWritten = null;
+    this._directDOM &&= this._canDirectDOM(node);
     if (this._directDOM) {
       this._applyTransform(node, this._x, this._y, false);
     }
