@@ -3,19 +3,12 @@ import ReactDOM from 'react-dom';
 import {
   addUserSelectStyles,
   getTouch,
-  getTouchIdentifier,
   isNum,
   log,
   matchesSelectorAndParentsTo,
   scheduleRemoveUserSelectStyles,
 } from './utils/dom';
-import type {
-  ControlPosition,
-  DraggableData,
-  DraggableEventHandler,
-  EventHandler,
-  MouseTouchEvent,
-} from './utils/types';
+import type {DraggableEventHandler, EventHandler, MouseTouchEvent} from './utils/types';
 
 export type {DraggableData, DraggableEventHandler, ControlPosition, PositionOffsetControlPosition} from './utils/types';
 
@@ -26,7 +19,10 @@ const eventsFor = {
 
 let dragEventFor = eventsFor.mouse;
 const CAPTURE: AddEventListenerOptions = {capture: true};
+const PASSIVE_CAPTURE: AddEventListenerOptions = {capture: true, passive: true};
+const PASSIVE: AddEventListenerOptions = {passive: true};
 const TOUCH_START_OPTS: AddEventListenerOptions = {capture: true, passive: false};
+export const noop = (): void => {};
 
 export type DraggableCoreDefaultProps = {
   allowAnyClick: boolean,
@@ -63,10 +59,10 @@ export default class DraggableCore<
     allowMobileScroll: false,
     disabled: false,
     enableUserSelectHack: true,
-    onStart: function() {},
-    onDrag: function() {},
-    onStop: function() {},
-    onMouseDown: function() {},
+    onStart: noop,
+    onDrag: noop,
+    onStop: noop,
+    onMouseDown: noop,
     scale: 1,
   } as unknown as DraggableCoreProps;
 
@@ -76,6 +72,21 @@ export default class DraggableCore<
   touchIdentifier: number | null | undefined = null;
   mounted = false;
 
+  protected _applyCoreScale = true;
+
+  // Cached offsetParent origin (scrollLeft - rect.left, scrollTop - rect.top) during drag.
+  private _geomDirty = true;
+  private _cachedOffsetProp: HTMLElement | undefined = undefined;
+  private _originX = 0;
+  private _originY = 0;
+
+  private _invalidateGeom = (): void => {
+    this._geomDirty = true;
+    this._onGeomInvalidate();
+  };
+
+  protected _onGeomInvalidate(): void {}
+
   componentDidMount(): void {
     this.mounted = true;
     const node = this.findDOMNode();
@@ -84,15 +95,24 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
+    this._geomDirty = true;
+    this._cachedOffsetProp = undefined;
+    this._onGeomInvalidate();
     const node = this.findDOMNode();
     if (!node) return;
-    const {ownerDocument} = node;
-    ownerDocument.removeEventListener(eventsFor.mouse.move, this.handleDrag as EventListener, CAPTURE);
-    ownerDocument.removeEventListener(eventsFor.touch.move, this.handleDrag as EventListener, CAPTURE);
-    ownerDocument.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
-    ownerDocument.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
+    const doc = node.ownerDocument;
+    doc.removeEventListener(eventsFor.mouse.move, this.handleDrag as EventListener, CAPTURE);
+    doc.removeEventListener(eventsFor.touch.move, this.handleDrag as EventListener, CAPTURE);
+    doc.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
+    doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
+    this._detachGeomListeners(doc);
     node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
-    if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(ownerDocument);
+    if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
+  }
+
+  private _detachGeomListeners(doc: Document): void {
+    doc.removeEventListener('scroll', this._invalidateGeom, PASSIVE_CAPTURE);
+    doc.defaultView?.removeEventListener('resize', this._invalidateGeom, PASSIVE);
   }
 
   findDOMNode(): HTMLElement | null {
@@ -103,40 +123,37 @@ export default class DraggableCore<
     return null;
   }
 
-  protected _coreScale(): number {
-    return this.props.scale;
+  private _refreshOrigin(node: HTMLElement): void {
+    this._cachedOffsetProp = this.props.offsetParent;
+    const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
+    const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
+    this._originX = op.scrollLeft - (rect ? rect.left : 0);
+    this._originY = op.scrollTop - (rect ? rect.top : 0);
+    this._geomDirty = !this.dragging;
   }
 
-  protected _getControlPosition(e: MouseTouchEvent, touchId: number | null | undefined, node: HTMLElement): ControlPosition | null {
-    const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
-    if (!pt) return null;
-    const offsetParent = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
-    const isBody = offsetParent === offsetParent.ownerDocument.body;
-    const rect = isBody ? null : offsetParent.getBoundingClientRect();
-    const scale = this._coreScale();
-    return {
-      x: (pt.clientX + offsetParent.scrollLeft - (rect ? rect.left : 0)) / scale,
-      y: (pt.clientY + offsetParent.scrollTop - (rect ? rect.top : 0)) / scale,
-    };
+  protected _emitStart(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
+    if (this.props.onStart === noop) return;
+    const isStart = !isNum(this.lastX);
+    return this.props.onStart(e, {
+      node,
+      deltaX: isStart ? 0 : dx,
+      deltaY: isStart ? 0 : dy,
+      lastX: isStart ? x : this.lastX,
+      lastY: isStart ? y : this.lastY,
+      x,
+      y,
+    });
   }
 
-  private _createCoreData(node: HTMLElement, x: number, y: number): DraggableData {
-    if (!isNum(this.lastX)) {
-      return {node, deltaX: 0, deltaY: 0, lastX: x, lastY: y, x, y};
-    }
-    return {node, deltaX: x - this.lastX, deltaY: y - this.lastY, lastX: this.lastX, lastY: this.lastY, x, y};
+  protected _emitDrag(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
+    if (this.props.onDrag === noop) return;
+    return this.props.onDrag(e, {node, deltaX: dx, deltaY: dy, lastX: this.lastX, lastY: this.lastY, x, y});
   }
 
-  protected _onCoreStart(e: MouseTouchEvent, data: DraggableData): void | false {
-    return this.props.onStart(e, data);
-  }
-
-  protected _onCoreDrag(e: MouseTouchEvent, data: DraggableData): void | false {
-    return this.props.onDrag(e, data);
-  }
-
-  protected _onCoreStop(e: MouseTouchEvent, data: DraggableData): void | false {
-    return this.props.onStop(e, data);
+  protected _emitStop(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
+    if (this.props.onStop === noop) return;
+    return this.props.onStop(e, {node, deltaX: dx, deltaY: dy, lastX: this.lastX, lastY: this.lastY, x, y});
   }
 
   handleDragStart: EventHandler<MouseTouchEvent> = (e) => {
@@ -147,11 +164,10 @@ export default class DraggableCore<
     if (!node || !node.ownerDocument || !node.ownerDocument.body) {
       throw new Error('<DraggableCore> not mounted on DragStart!');
     }
-    const {ownerDocument} = node;
-
+    const doc = node.ownerDocument;
     if (
       this.props.disabled ||
-      !(e.target instanceof (ownerDocument.defaultView as Window & typeof globalThis).Node) ||
+      !(e.target instanceof (doc.defaultView as Window & typeof globalThis).Node) ||
       (this.props.handle && !matchesSelectorAndParentsTo(e.target as Node, this.props.handle, node)) ||
       (this.props.cancel && matchesSelectorAndParentsTo(e.target as Node, this.props.cancel, node))
     ) {
@@ -160,107 +176,101 @@ export default class DraggableCore<
 
     if (e.type === 'touchstart' && !this.props.allowMobileScroll) e.preventDefault();
 
-    const touchId = getTouchIdentifier(e);
+    const touchId = e.targetTouches?.[0]?.identifier ?? e.changedTouches?.[0]?.identifier;
     this.touchIdentifier = touchId;
+    const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
+    if (!pt) return;
 
-    const position = this._getControlPosition(e, touchId, node);
-    if (position == null) return;
-    const {x, y} = position;
+    this._geomDirty = true;
+    this._refreshOrigin(node);
+    const scale = this._applyCoreScale ? this.props.scale : 1;
+    const x = (pt.clientX + this._originX) / scale;
+    const y = (pt.clientY + this._originY) / scale;
 
-    const coreEvent = this._createCoreData(node, x, y);
-    log('DraggableCore: handleDragStart: %j', coreEvent);
-    if (this._onCoreStart(e, coreEvent) === false || !this.mounted) return;
-
-    if (this.props.enableUserSelectHack) addUserSelectStyles(ownerDocument, this.props.nonce);
-
-    this.dragging = true;
-    this.lastX = x;
-    this.lastY = y;
-
-    ownerDocument.addEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
-    ownerDocument.addEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
-  };
-
-  handleDrag: EventHandler<MouseTouchEvent> = (e) => {
-    const node = this.findDOMNode();
-    if (!node) throw new Error('<DraggableCore>: Unmounted during event!');
-
-    const position = this._getControlPosition(e, this.touchIdentifier, node);
-    if (position == null) return;
-    let {x, y} = position;
-
-    if (Array.isArray(this.props.grid)) {
-      const [gx, gy] = this.props.grid;
-      const dx = Math.round((x - this.lastX) / gx) * gx;
-      const dy = Math.round((y - this.lastY) / gy) * gy;
-      if (!dx && !dy) return;
-      x = this.lastX + dx;
-      y = this.lastY + dy;
-    }
-
-    const coreEvent = this._createCoreData(node, x, y);
-    log('DraggableCore: handleDrag: %j', coreEvent);
-    if (this._onCoreDrag(e, coreEvent) === false || !this.mounted) {
-      this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
+    const isStart = !isNum(this.lastX);
+    log('DraggableCore: handleDragStart: %j', {x, y});
+    if (this._emitStart(e, node, x, y, isStart ? 0 : x - this.lastX, isStart ? 0 : y - this.lastY) === false || !this.mounted) {
       return;
     }
 
+    if (this.props.enableUserSelectHack) addUserSelectStyles(doc, this.props.nonce);
+
+    this.dragging = true;
+    this._geomDirty = false;
     this.lastX = x;
     this.lastY = y;
+
+    doc.addEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
+    doc.addEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
+    doc.addEventListener('scroll', this._invalidateGeom, PASSIVE_CAPTURE);
+    doc.defaultView?.addEventListener('resize', this._invalidateGeom, PASSIVE);
   };
 
-  handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
-    if (!this.dragging) return;
+  private _step(e: MouseTouchEvent, isStop: boolean): void | false {
     const node = this.findDOMNode();
     if (!node) throw new Error('<DraggableCore>: Unmounted during event!');
 
-    const position = this._getControlPosition(e, this.touchIdentifier, node);
-    if (position == null) return;
-    let {x, y} = position;
+    const touchId = this.touchIdentifier;
+    const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
+    if (!pt) return;
+
+    if (this._geomDirty || this._cachedOffsetProp !== this.props.offsetParent) {
+      this._refreshOrigin(node);
+    }
+    const scale = this._applyCoreScale ? this.props.scale : 1;
+    let x = (pt.clientX + this._originX) / scale;
+    let y = (pt.clientY + this._originY) / scale;
+    let dx = x - this.lastX;
+    let dy = y - this.lastY;
 
     if (Array.isArray(this.props.grid)) {
       const [gx, gy] = this.props.grid;
-      const dx = Math.round((x - this.lastX || 0) / gx) * gx;
-      const dy = Math.round((y - this.lastY || 0) / gy) * gy;
+      dx = Math.round((dx || 0) / gx) * gx;
+      dy = Math.round((dy || 0) / gy) * gy;
+      if (!isStop && !dx && !dy) return;
       x = this.lastX + dx;
       y = this.lastY + dy;
     }
 
-    const coreEvent = this._createCoreData(node, x, y);
-    if (this._onCoreStop(e, coreEvent) === false || !this.mounted) return false;
+    if (!isStop) {
+      if (this._emitDrag(e, node, x, y, dx, dy) === false || !this.mounted) {
+        this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
+        return;
+      }
+      this.lastX = x;
+      this.lastY = y;
+      return;
+    }
+
+    if (this._emitStop(e, node, x, y, dx, dy) === false || !this.mounted) return false;
 
     const currentNode = this.findDOMNode();
     if (currentNode) {
-      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(currentNode.ownerDocument);
-      currentNode.ownerDocument.removeEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
-      currentNode.ownerDocument.removeEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
+      const doc = currentNode.ownerDocument;
+      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
+      doc.removeEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
+      doc.removeEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
+      this._detachGeomListeners(doc);
     }
 
-    log('DraggableCore: handleDragStop: %j', coreEvent);
     this.dragging = false;
     this.lastX = NaN;
     this.lastY = NaN;
+    this._geomDirty = true;
+    this._cachedOffsetProp = undefined;
+    this._onGeomInvalidate();
+  }
+
+  handleDrag: EventHandler<MouseTouchEvent> = (e) => this._step(e, false);
+
+  handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
+    if (this.dragging) return this._step(e, true);
   };
 
-  onMouseDown: EventHandler<MouseTouchEvent> = (e) => {
-    dragEventFor = eventsFor.mouse;
-    return this.handleDragStart(e);
-  };
-
-  onMouseUp: EventHandler<MouseTouchEvent> = (e) => {
-    dragEventFor = eventsFor.mouse;
-    return this.handleDragStop(e);
-  };
-
-  onTouchStart: EventHandler<MouseTouchEvent> = (e) => {
-    dragEventFor = eventsFor.touch;
-    return this.handleDragStart(e);
-  };
-
-  onTouchEnd: EventHandler<MouseTouchEvent> = (e) => {
-    dragEventFor = eventsFor.touch;
-    return this.handleDragStop(e);
-  };
+  onMouseDown: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.mouse; return this.handleDragStart(e); };
+  onMouseUp: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.mouse; return this.handleDragStop(e); };
+  onTouchStart: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.touch; return this.handleDragStart(e); };
+  onTouchEnd: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.touch; return this.handleDragStop(e); };
 
   render(): React.ReactElement {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

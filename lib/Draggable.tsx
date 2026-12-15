@@ -1,11 +1,10 @@
 import * as React from 'react';
-import {clampToBounds, getTranslation, log, resolveStringBounds} from './utils/dom';
-import DraggableCore from './DraggableCore';
+import {getTranslation, isNum, log, resolveStringBounds} from './utils/dom';
+import DraggableCore, {noop} from './DraggableCore';
 import type {
   ControlPosition,
   DraggableCoreDefaultProps,
   DraggableCoreProps,
-  DraggableData,
   PositionOffsetControlPosition,
 } from './DraggableCore';
 import type {Bounds, MouseTouchEvent} from './utils/types';
@@ -55,28 +54,34 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     {position}: DraggableProps,
     {prevPropsPosition}: DraggableState
   ): Partial<DraggableState> | null {
-    if (
-      position &&
-      (!prevPropsPosition || position.x !== prevPropsPosition.x || position.y !== prevPropsPosition.y)
-    ) {
+    if (position && (!prevPropsPosition || position.x !== prevPropsPosition.x || position.y !== prevPropsPosition.y)) {
       log('Draggable: getDerivedStateFromProps %j', {position, prevPropsPosition});
       return {x: position.x, y: position.y, prevPropsPosition: {...position}};
     }
     return null;
   }
 
+  // Live drag coordinates mutated directly onto the DOM during mousemove to avoid
+  // per-frame React reconciliation; committed back to React state on drag stop.
+  private _x: number;
+  private _y: number;
+  private _slackX = 0;
+  private _slackY = 0;
+  private _lastPropPos: ControlPosition | null;
+  private _boundsCache: Bounds | null = null;
+  private _boundsKey: string | null = null;
+  private _lastTransform = '';
+
   constructor(props: DraggableProps) {
     super(props);
-    this.state = {
-      dragging: false,
-      dragged: false,
-      x: props.position ? props.position.x : props.defaultPosition.x,
-      y: props.position ? props.position.y : props.defaultPosition.y,
-      prevPropsPosition: {...props.position},
-      slackX: 0,
-      slackY: 0,
-      isElementSVG: false,
-    };
+    this._applyCoreScale = false;
+    const x = props.position ? props.position.x : props.defaultPosition.x;
+    const y = props.position ? props.position.y : props.defaultPosition.y;
+    const prevPropsPosition = {...props.position};
+    this.state = {dragging: false, dragged: false, x, y, prevPropsPosition, slackX: 0, slackY: 0, isElementSVG: false};
+    this._x = x;
+    this._y = y;
+    this._lastPropPos = prevPropsPosition;
 
     if (props.position && !(props.onDrag || props.onStop)) {
       // eslint-disable-next-line no-console
@@ -97,43 +102,71 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
 
   override componentWillUnmount(): void {
     super.componentWillUnmount();
-    if (this.state.dragging) {
-      this.setState({dragging: false});
+    if (this.state.dragging) this.setState({dragging: false});
+  }
+
+  protected override _onGeomInvalidate(): void {
+    this._boundsCache = null;
+    this._boundsKey = null;
+  }
+
+  private _syncPropPos(): void {
+    if (this.state.prevPropsPosition !== this._lastPropPos) {
+      this._lastPropPos = this.state.prevPropsPosition;
+      this._x = this.state.x;
+      this._y = this.state.y;
     }
   }
 
-  protected override _coreScale(): number {
-    return 1;
+  private _applyTransform(node: HTMLElement, x: number, y: number, dragging: boolean): void {
+    const {axis, defaultPosition, position, positionOffset} = this.props;
+    const draggable = !position || dragging;
+    const valid = position || defaultPosition;
+    const tx = (axis === 'both' || axis === 'x') && draggable ? x : valid.x;
+    const ty = (axis === 'both' || axis === 'y') && draggable ? y : valid.y;
+    const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
+    if (val === this._lastTransform) return;
+    this._lastTransform = val;
+    if (this.state.isElementSVG) node.setAttribute('transform', val);
+    else node.style.transform = val;
   }
 
-  private _createDraggableData(coreData: DraggableData): DraggableData {
-    const {scale} = this.props;
-    const dx = coreData.deltaX / scale;
-    const dy = coreData.deltaY / scale;
-    return {
-      node: coreData.node,
-      x: this.state.x + dx,
-      y: this.state.y + dy,
-      deltaX: dx,
-      deltaY: dy,
-      lastX: this.state.x,
-      lastY: this.state.y,
-    };
-  }
-
-  protected override _onCoreStart(e: MouseTouchEvent, coreData: DraggableData): void | false {
-    log('Draggable: onDragStart: %j', coreData);
-    if (this.props.onStart(e, this._createDraggableData(coreData)) === false) return false;
+  protected override _emitStart(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
+    this._syncPropPos();
+    if (this.props.onStart !== noop) {
+      const dx = coreDx / this.props.scale;
+      const dy = coreDy / this.props.scale;
+      const data = {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y};
+      if (this.props.onStart(e, data) === false) return false;
+    }
+    this._boundsCache = null;
+    this._boundsKey = null;
     this.setState({dragging: true, dragged: true});
   }
 
-  protected override _onCoreDrag(e: MouseTouchEvent, coreData: DraggableData): void | false {
+  protected override _emitDrag(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
     if (!this.state.dragging) return false;
-    log('Draggable: onDrag: %j', coreData);
+    this._syncPropPos();
 
-    const uiData = this._createDraggableData(coreData);
-    let x = uiData.x;
-    let y = uiData.y;
+    const scale = this.props.scale;
+    let dx = coreDx / scale;
+    let dy = coreDy / scale;
+    let x = this._x + dx;
+    let y = this._y + dy;
     let slackX = 0;
     let slackY = 0;
 
@@ -141,34 +174,75 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (bounds) {
       const origX = x;
       const origY = y;
-      const resolved = typeof bounds === 'string' ? resolveStringBounds(coreData.node, bounds) : bounds;
-      [x, y] = clampToBounds(resolved, x + this.state.slackX, y + this.state.slackY);
-      slackX = this.state.slackX + (origX - x);
-      slackY = this.state.slackY + (origY - y);
-      uiData.x = x;
-      uiData.y = y;
-      uiData.deltaX = x - this.state.x;
-      uiData.deltaY = y - this.state.y;
+      let resolved: Bounds;
+      if (typeof bounds === 'string') {
+        if (!this._boundsCache || this._boundsKey !== bounds) {
+          this._boundsCache = resolveStringBounds(node, bounds);
+          this._boundsKey = bounds;
+        }
+        resolved = this._boundsCache;
+      } else {
+        resolved = bounds;
+      }
+      x += this._slackX;
+      y += this._slackY;
+      if (isNum(resolved.right)) x = Math.min(x, resolved.right);
+      if (isNum(resolved.bottom)) y = Math.min(y, resolved.bottom);
+      if (isNum(resolved.left)) x = Math.max(x, resolved.left);
+      if (isNum(resolved.top)) y = Math.max(y, resolved.top);
+      slackX = this._slackX + (origX - x);
+      slackY = this._slackY + (origY - y);
+      dx = x - this._x;
+      dy = y - this._y;
     }
 
-    if (this.props.onDrag(e, uiData) === false) return false;
-    this.setState({x, y, slackX, slackY});
+    const prevPropPos = this._lastPropPos;
+    if (this.props.onDrag !== noop) {
+      if (this.props.onDrag(e, {node, x, y, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false) {
+        return false;
+      }
+    }
+
+    if (this.state.prevPropsPosition === prevPropPos) {
+      this._x = x;
+      this._y = y;
+      this._slackX = slackX;
+      this._slackY = slackY;
+      this._applyTransform(node, x, y, true);
+    }
   }
 
-  protected override _onCoreStop(e: MouseTouchEvent, coreData: DraggableData): void | false {
+  protected override _emitStop(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
     if (!this.state.dragging) return false;
-    if (this.props.onStop(e, this._createDraggableData(coreData)) === false) return false;
-    log('Draggable: onDragStop: %j', coreData);
-
-    const next: Partial<DraggableState> = {dragging: false, slackX: 0, slackY: 0};
-    if (this.props.position) {
-      next.x = this.props.position.x;
-      next.y = this.props.position.y;
+    this._syncPropPos();
+    if (this.props.onStop !== noop) {
+      const scale = this.props.scale;
+      const dx = coreDx / scale;
+      const dy = coreDy / scale;
+      if (this.props.onStop(e, {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false) {
+        return false;
+      }
     }
-    this.setState(next as DraggableState);
+
+    this._slackX = 0;
+    this._slackY = 0;
+    if (this.props.position) {
+      this._x = this.props.position.x;
+      this._y = this.props.position.y;
+    }
+    this._applyTransform(node, this._x, this._y, false);
+    this.setState({dragging: false, x: this._x, y: this._y, slackX: 0, slackY: 0});
   }
 
   override render(): ReactElement {
+    this._syncPropPos();
     const {
       axis,
       children,
@@ -179,46 +253,28 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       position,
       positionOffset,
     } = this.props;
-
     const draggable = !position || this.state.dragging;
-    const validPos = position || defaultPosition;
-    const tx = (axis === 'both' || axis === 'x') && draggable ? this.state.x : validPos.x;
-    const ty = (axis === 'both' || axis === 'y') && draggable ? this.state.y : validPos.y;
+    const valid = position || defaultPosition;
+    const tx = (axis === 'both' || axis === 'x') && draggable ? this._x : valid.x;
+    const ty = (axis === 'both' || axis === 'y') && draggable ? this._y : valid.y;
 
-    const onlyChild = React.Children.only(children) as ReactElement<{
-      className?: string,
-      style?: React.CSSProperties,
-    }>;
-
+    const onlyChild = React.Children.only(children) as ReactElement<{className?: string, style?: React.CSSProperties}>;
     let className = onlyChild.props.className || '';
     if (defaultClassName) className = className ? `${className} ${defaultClassName}` : defaultClassName;
-    if (this.state.dragging && defaultClassNameDragging) {
-      className = className ? `${className} ${defaultClassNameDragging}` : defaultClassNameDragging;
-    }
-    if (this.state.dragged && defaultClassNameDragged) {
-      className = className ? `${className} ${defaultClassNameDragged}` : defaultClassNameDragged;
-    }
+    if (this.state.dragging && defaultClassNameDragging) className = className ? `${className} ${defaultClassNameDragging}` : defaultClassNameDragging;
+    if (this.state.dragged && defaultClassNameDragged) className = className ? `${className} ${defaultClassNameDragged}` : defaultClassNameDragged;
 
-    const svgTransform = this.state.isElementSVG ? getTranslation(tx, ty, positionOffset, '') : null;
-    const style = this.state.isElementSVG
-      ? onlyChild.props.style
-      : {...onlyChild.props.style, transform: getTranslation(tx, ty, positionOffset, 'px')};
+    const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
+    this._lastTransform = val;
 
     return React.cloneElement(onlyChild, {
       className,
-      style,
-      transform: svgTransform,
+      style: this.state.isElementSVG ? onlyChild.props.style : {...onlyChild.props.style, transform: val},
+      transform: this.state.isElementSVG ? val : null,
       onMouseDown: this.onMouseDown,
       onMouseUp: this.onMouseUp,
       onTouchEnd: this.onTouchEnd,
-    } as Partial<{
-      className: string,
-      style: React.CSSProperties,
-      transform: string | null,
-      onMouseDown: unknown,
-      onMouseUp: unknown,
-      onTouchEnd: unknown,
-    }>);
+    } as Record<string, unknown>);
   }
 }
 
