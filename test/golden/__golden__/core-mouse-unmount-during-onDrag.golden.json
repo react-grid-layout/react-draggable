@@ -20,7 +20,7 @@
     {"capture":true,"kind":"listener","operation":"remove","passive":{"$type":"undefined"},"target":"document","type":"mouseup"},
     {"capture":true,"kind":"listener","operation":"remove","passive":{"$type":"undefined"},"target":"document","type":"touchend"},
     {"capture":true,"kind":"listener","operation":"remove","passive":false,"target":"node","type":"touchstart"},
-    {"kind":"error","message":"Failed to execute 'initUIEvent' on 'MouseEvent': parameter 4 is not of type 'Window'."},
+    {"kind":"error","message":"<DraggableCore>: Unmounted during event!"},
     {"defaultPrevented":false,"kind":"dispatched","type":"mousemove"},
     {"body":{"hasSelectionClass":false,"styleElExists":true,"styleElNonce":null},"dom":[{"classes":["seed"],"connected":false,"id":"node","styleTransform":"","svgTransformAttr":null,"translate":""}],"kind":"snapshot","label":"mousemove","listeners":[],"selection":0},
     {"button":0,"clientX":65,"clientY":45,"ctrlKey":false,"defaultPrevented":false,"kind":"input","target":"document","type":"mousemove","x":65,"y":45},

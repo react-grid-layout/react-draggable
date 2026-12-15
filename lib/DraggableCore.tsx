@@ -148,12 +148,30 @@ export default class DraggableCore<
 
   protected _emitDrag(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
     if (this.props.onDrag === noop) return;
-    return this.props.onDrag(e, {node, deltaX: dx, deltaY: dy, lastX: this.lastX, lastY: this.lastY, x, y});
+    const isStart = !isNum(this.lastX);
+    return this.props.onDrag(e, {
+      node,
+      deltaX: isStart ? 0 : dx,
+      deltaY: isStart ? 0 : dy,
+      lastX: isStart ? x : this.lastX,
+      lastY: isStart ? y : this.lastY,
+      x,
+      y,
+    });
   }
 
   protected _emitStop(e: MouseTouchEvent, node: HTMLElement, x: number, y: number, dx: number, dy: number): void | false {
     if (this.props.onStop === noop) return;
-    return this.props.onStop(e, {node, deltaX: dx, deltaY: dy, lastX: this.lastX, lastY: this.lastY, x, y});
+    const isStart = !isNum(this.lastX);
+    return this.props.onStop(e, {
+      node,
+      deltaX: isStart ? 0 : dx,
+      deltaY: isStart ? 0 : dy,
+      lastX: isStart ? x : this.lastX,
+      lastY: isStart ? y : this.lastY,
+      x,
+      y,
+    });
   }
 
   handleDragStart: EventHandler<MouseTouchEvent> = (e) => {
@@ -273,7 +291,7 @@ export default class DraggableCore<
   onTouchEnd: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.touch; return this.handleDragStop(e); };
 
   render(): React.ReactElement {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     return React.cloneElement(React.Children.only(this.props.children) as React.ReactElement<any>, {
       onMouseDown: this.onMouseDown,
       onMouseUp: this.onMouseUp,

@@ -1,6 +1,6 @@
 import type {Bounds, PositionOffsetControlPosition, MouseTouchEvent} from './types';
 
-/*eslint no-console:0*/
+/* oxlint-disable no-console */
 export const log =
   typeof process !== 'undefined' && process.env.DRAGGABLE_DEBUG
     ? console.log.bind(console)

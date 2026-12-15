@@ -84,7 +84,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._lastPropPos = prevPropsPosition;
 
     if (props.position && !(props.onDrag || props.onStop)) {
-      // eslint-disable-next-line no-console
+      // oxlint-disable-next-line no-console
       console.warn(
         'A `position` was applied to this <Draggable>, without drag handlers. This will make this ' +
         'component effectively undraggable. Please attach `onDrag` or `onStop` handlers so you can adjust the ' +
@@ -203,7 +203,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       }
     }
 
-    if (this.state.prevPropsPosition === prevPropPos) {
+    if (this.mounted && this.state.prevPropsPosition === prevPropPos) {
       this._x = x;
       this._y = y;
       this._slackX = slackX;
