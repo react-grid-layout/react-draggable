@@ -1,10 +1,8 @@
 import * as React from 'react';
-import PropTypes from 'prop-types';
 import ReactDOM from 'react-dom';
 import {matchesSelectorAndParentsTo, addEvent, removeEvent, addUserSelectStyles, getTouchIdentifier,
         scheduleRemoveUserSelectStyles} from './utils/domFns';
 import {createCoreData, getControlPosition, snapToGrid} from './utils/positionFns';
-import {dontSetMe} from './utils/shims';
 import log from './utils/log';
 
 import type {EventHandler, MouseTouchEvent} from './utils/types';
@@ -73,175 +71,6 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
   declare props: DraggableCoreProps;
 
   static displayName: string | undefined = 'DraggableCore';
-
-  // Both the annotation and the `?` are load-bearing:
-  //  - The index-signature annotation stops tsc from inferring the
-  //    PropTypes.Requireable<...> types and emitting `import PropTypes from
-  //    'prop-types'` into the generated public .d.ts, which would force consumers
-  //    to install @types/prop-types (the v4.5.0 hand-written typings had none).
-  //  - The `?` keeps `propTypes` from being a *required* member of the public
-  //    type. React <= 18's JSX LibraryManagedAttributes only consults a
-  //    component's `propTypes` when it is required (`C extends {propTypes: ...}`);
-  //    when it does, this index-signature `propTypes` makes `defaultProps` stop
-  //    marking props optional, so consumers are forced to pass every prop.
-  //    Optional dodges that branch; React 19 ignores `propTypes` entirely. The
-  //    typings/tsconfig.react18.json check guards against a regression here.
-  // Do not remove. See lib/Draggable.tsx for the same guard.
-  static propTypes?: {[key: string]: unknown} = {
-    /**
-     * `allowAnyClick` allows dragging using any mouse button.
-     * By default, we only accept the left button.
-     *
-     * Defaults to `false`.
-     */
-    allowAnyClick: PropTypes.bool,
-
-    /**
-     * `allowMobileScroll` turns off cancellation of the 'touchstart' event
-     * on mobile devices. Only enable this if you are having trouble with click
-     * events. Prefer using 'handle' / 'cancel' instead.
-     *
-     * Defaults to `false`.
-     */
-    allowMobileScroll: PropTypes.bool,
-
-    children: PropTypes.node.isRequired,
-
-    /**
-     * `disabled`, if true, stops the <Draggable> from dragging. All handlers,
-     * with the exception of `onMouseDown`, will not fire.
-     */
-    disabled: PropTypes.bool,
-
-    /**
-     * By default, we add 'user-select:none' attributes to the document body
-     * to prevent ugly text selection during drag. If this is causing problems
-     * for your app, set this to `false`.
-     */
-    enableUserSelectHack: PropTypes.bool,
-
-    /**
-     * `offsetParent`, if set, uses the passed DOM node to compute drag offsets
-     * instead of using the parent node.
-     */
-    offsetParent: function(props: DraggableCoreProps, propName: keyof DraggableCoreProps) {
-      if (props[propName] && (props[propName] as HTMLElement).nodeType !== 1) {
-        throw new Error('Draggable\'s offsetParent must be a DOM Node.');
-      }
-    },
-
-    /**
-     * `grid` specifies the x and y that dragging should snap to.
-     */
-    grid: PropTypes.arrayOf(PropTypes.number),
-
-    /**
-     * `handle` specifies a selector to be used as the handle that initiates drag.
-     *
-     * Example:
-     *
-     * ```jsx
-     *   let App = React.createClass({
-     *       render: function () {
-     *         return (
-     *            <Draggable handle=".handle">
-     *              <div>
-     *                  <div className="handle">Click me to drag</div>
-     *                  <div>This is some other content</div>
-     *              </div>
-     *           </Draggable>
-     *         );
-     *       }
-     *   });
-     * ```
-     */
-    handle: PropTypes.string,
-
-    /**
-     * `cancel` specifies a selector to be used to prevent drag initialization.
-     *
-     * Example:
-     *
-     * ```jsx
-     *   let App = React.createClass({
-     *       render: function () {
-     *           return(
-     *               <Draggable cancel=".cancel">
-     *                   <div>
-     *                     <div className="cancel">You can't drag from here</div>
-     *                     <div>Dragging here works fine</div>
-     *                   </div>
-     *               </Draggable>
-     *           );
-     *       }
-     *   });
-     * ```
-     */
-    cancel: PropTypes.string,
-
-    /* If running in React Strict mode, ReactDOM.findDOMNode() is deprecated.
-     * Unfortunately, in order for <Draggable> to work properly, we need raw access
-     * to the underlying DOM node. If you want to avoid the warning, pass a `nodeRef`
-     * as in this example:
-     *
-     * function MyComponent() {
-     *   const nodeRef = React.useRef(null);
-     *   return (
-     *     <Draggable nodeRef={nodeRef}>
-     *       <div ref={nodeRef}>Example Target</div>
-     *     </Draggable>
-     *   );
-     * }
-     *
-     * This can be used for arbitrarily nested components, so long as the ref ends up
-     * pointing to the actual child DOM node and not a custom component.
-     */
-    nodeRef: PropTypes.object,
-
-    /**
-     * `nonce` is applied to the dynamically-injected <style> element used by the
-     * user-select hack, so it isn't blocked under a strict Content Security
-     * Policy (`style-src` without `'unsafe-inline'`). If omitted, webpack's
-     * `__webpack_nonce__` global is used when available.
-     */
-    nonce: PropTypes.string,
-
-    /**
-     * Called when dragging starts.
-     * If this function returns the boolean false, dragging will be canceled.
-     */
-    onStart: PropTypes.func,
-
-    /**
-     * Called while dragging.
-     * If this function returns the boolean false, dragging will be canceled.
-     */
-    onDrag: PropTypes.func,
-
-    /**
-     * Called when dragging stops.
-     * If this function returns the boolean false, the drag will remain active.
-     */
-    onStop: PropTypes.func,
-
-    /**
-     * A workaround option which can be passed if onMouseDown needs to be accessed,
-     * since it'll always be blocked (as there is internal use of onMouseDown)
-     */
-    onMouseDown: PropTypes.func,
-
-    /**
-     * `scale`, if set, applies scaling while dragging an element
-     */
-    scale: PropTypes.number,
-
-    /**
-     * These properties should be defined on the child, not here.
-     */
-    className: dontSetMe,
-    style: dontSetMe,
-    transform: dontSetMe
-  };
 
   // Typed as the full `DraggableCoreProps` (not just the default-provided subset)
   // so React's JSX LibraryManagedAttributes treats EVERY prop as optional for
@@ -402,15 +231,7 @@ export default class DraggableCore extends React.Component<Partial<DraggableCore
     // Call event handler. If it returns explicit false, trigger end.
     const shouldUpdate = this.props.onDrag(e, coreEvent);
     if (shouldUpdate === false || this.mounted === false) {
-      try {
-        this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
-      } catch {
-        // Old browsers
-        const event = document.createEvent('MouseEvents') as unknown as MouseTouchEvent;
-        // I see why this insanity was deprecated
-        event.initMouseEvent('mouseup', true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, null);
-        this.handleDragStop(event);
-      }
+      this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
       return;
     }
 

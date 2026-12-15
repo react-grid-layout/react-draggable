@@ -34,7 +34,7 @@ module.exports.default = Default;
 module.exports.DraggableCore = DraggableCore;
 `;
 
-const external = ['react', 'react-dom', 'prop-types', 'clsx'];
+const external = ['react', 'react-dom'];
 
 export default defineConfig({
   entry: {

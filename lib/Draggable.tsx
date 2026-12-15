@@ -1,10 +1,7 @@
 import * as React from 'react';
-import PropTypes from 'prop-types';
 import ReactDOM from 'react-dom';
-import { clsx } from 'clsx';
-import {createCSSTransform, createSVGTransform} from './utils/domFns';
-import {canDragX, canDragY, createDraggableData, getBoundPosition} from './utils/positionFns';
-import {dontSetMe} from './utils/shims';
+import {getTranslation} from './utils/domFns';
+import {createDraggableData, getBoundPosition} from './utils/positionFns';
 import DraggableCore from './DraggableCore';
 import type {ControlPosition, PositionOffsetControlPosition, DraggableCoreProps, DraggableCoreDefaultProps} from './DraggableCore';
 import log from './utils/log';
@@ -50,138 +47,6 @@ class Draggable extends React.Component<Partial<DraggableProps>, DraggableState>
   declare props: DraggableProps;
 
   static displayName?: string = 'Draggable';
-
-  // Both the annotation and the `?` are load-bearing:
-  //  - The index-signature annotation stops tsc from inferring the
-  //    PropTypes.Requireable<...> types and emitting `import PropTypes from
-  //    'prop-types'` into the generated public .d.ts, which would force consumers
-  //    to install @types/prop-types (the v4.5.0 hand-written typings had none).
-  //  - The `?` keeps `propTypes` from being a *required* member of the public
-  //    type. React <= 18's JSX LibraryManagedAttributes only consults a
-  //    component's `propTypes` when it is required (`C extends {propTypes: ...}`);
-  //    when it does, this index-signature `propTypes` makes `defaultProps` stop
-  //    marking props optional, so consumers are forced to pass every prop.
-  //    Optional dodges that branch; React 19 ignores `propTypes` entirely. The
-  //    typings/tsconfig.react18.json check guards against a regression here.
-  // Do not remove. See lib/DraggableCore.tsx for the same guard.
-  static propTypes?: {[key: string]: unknown} = {
-    // Accepts all props <DraggableCore> accepts.
-    ...DraggableCore.propTypes,
-
-    /**
-     * `axis` determines which axis the draggable can move.
-     *
-     *  Note that all callbacks will still return data as normal. This only
-     *  controls flushing to the DOM.
-     *
-     * 'both' allows movement horizontally and vertically.
-     * 'x' limits movement to horizontal axis.
-     * 'y' limits movement to vertical axis.
-     * 'none' limits all movement.
-     *
-     * Defaults to 'both'.
-     */
-    axis: PropTypes.oneOf(['both', 'x', 'y', 'none']),
-
-    /**
-     * `bounds` determines the range of movement available to the element.
-     * Available values are:
-     *
-     * 'parent' restricts movement within the Draggable's parent node.
-     *
-     * Alternatively, pass an object with the following properties, all of which are optional:
-     *
-     * {left: LEFT_BOUND, right: RIGHT_BOUND, bottom: BOTTOM_BOUND, top: TOP_BOUND}
-     *
-     * All values are in px.
-     *
-     * Example:
-     *
-     * ```jsx
-     *   let App = React.createClass({
-     *       render: function () {
-     *         return (
-     *            <Draggable bounds={{right: 300, bottom: 300}}>
-     *              <div>Content</div>
-     *           </Draggable>
-     *         );
-     *       }
-     *   });
-     * ```
-     */
-    bounds: PropTypes.oneOfType([
-      PropTypes.shape({
-        left: PropTypes.number,
-        right: PropTypes.number,
-        top: PropTypes.number,
-        bottom: PropTypes.number
-      }),
-      PropTypes.string,
-      PropTypes.oneOf([false])
-    ]),
-
-    defaultClassName: PropTypes.string,
-    defaultClassNameDragging: PropTypes.string,
-    defaultClassNameDragged: PropTypes.string,
-
-    /**
-     * `defaultPosition` specifies the x and y that the dragged item should start at
-     *
-     * Example:
-     *
-     * ```jsx
-     *      let App = React.createClass({
-     *          render: function () {
-     *              return (
-     *                  <Draggable defaultPosition={{x: 25, y: 25}}>
-     *                      <div>I start with transformX: 25px and transformY: 25px;</div>
-     *                  </Draggable>
-     *              );
-     *          }
-     *      });
-     * ```
-     */
-    defaultPosition: PropTypes.shape({
-      x: PropTypes.number,
-      y: PropTypes.number
-    }),
-    positionOffset: PropTypes.shape({
-      x: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-      y: PropTypes.oneOfType([PropTypes.number, PropTypes.string])
-    }),
-
-    /**
-     * `position`, if present, defines the current position of the element.
-     *
-     *  This is similar to how form elements in React work - if no `position` is supplied, the component
-     *  is uncontrolled.
-     *
-     * Example:
-     *
-     * ```jsx
-     *      let App = React.createClass({
-     *          render: function () {
-     *              return (
-     *                  <Draggable position={{x: 25, y: 25}}>
-     *                      <div>I start with transformX: 25px and transformY: 25px;</div>
-     *                  </Draggable>
-     *              );
-     *          }
-     *      });
-     * ```
-     */
-    position: PropTypes.shape({
-      x: PropTypes.number,
-      y: PropTypes.number
-    }),
-
-    /**
-     * These properties should be defined on the child, not here.
-     */
-    className: dontSetMe,
-    style: dontSetMe,
-    transform: dontSetMe
-  };
 
   // Typed as the full `DraggableProps` (not just the default-provided subset) so
   // React's JSX LibraryManagedAttributes treats EVERY prop as optional for
@@ -388,41 +253,29 @@ class Draggable extends React.Component<Partial<DraggableProps>, DraggableState>
 
     const validPosition = position || defaultPosition;
     const transformOpts = {
-      // Set left if horizontal drag is enabled
-      x: canDragX(this) && draggable ?
-        this.state.x :
-        validPosition.x,
-
-      // Set top if vertical drag is enabled
-      y: canDragY(this) && draggable ?
-        this.state.y :
-        validPosition.y
+      x: (axis === 'both' || axis === 'x') && draggable ? this.state.x : validPosition.x,
+      y: (axis === 'both' || axis === 'y') && draggable ? this.state.y : validPosition.y
     };
 
-    // If this element was SVG, we use the `transform` attribute.
     if (this.state.isElementSVG) {
-      svgTransform = createSVGTransform(transformOpts, positionOffset);
+      svgTransform = getTranslation(transformOpts, positionOffset, '');
     } else {
-      // Add a CSS transform to move the element around. This allows us to move the element around
-      // without worrying about whether or not it is relatively or absolutely positioned.
-      // If the item you are dragging already has a transform set, wrap it in a <span> so <Draggable>
-      // has a clean slate.
-      style = createCSSTransform(transformOpts, positionOffset);
+      style = {transform: getTranslation(transformOpts, positionOffset, 'px')};
     }
 
-    // React.Children.only types its return as ReactElement<unknown>; narrow the
-    // single child to an element carrying optional DOM style/className props so
-    // we can read and merge them.
     const onlyChild = React.Children.only(children) as ReactElement<{
       className?: string,
       style?: React.CSSProperties,
     }>;
 
-    // Mark with class while dragging
-    const className = clsx((onlyChild.props.className || ''), defaultClassName, {
-      [defaultClassNameDragging]: this.state.dragging,
-      [defaultClassNameDragged]: this.state.dragged
-    });
+    let className = onlyChild.props.className || '';
+    if (defaultClassName) className = className ? `${className} ${defaultClassName}` : defaultClassName;
+    if (this.state.dragging && defaultClassNameDragging) {
+      className = className ? `${className} ${defaultClassNameDragging}` : defaultClassNameDragging;
+    }
+    if (this.state.dragged && defaultClassNameDragged) {
+      className = className ? `${className} ${defaultClassNameDragged}` : defaultClassNameDragged;
+    }
 
     // Reuse the child provided
     // This makes it flexible to use whatever element is wanted (div, ul, etc)
