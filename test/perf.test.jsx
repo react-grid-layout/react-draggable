@@ -54,7 +54,7 @@ describe('Performance ratchets', () => {
     expect(node.style.transform).toBe('translate(200px,200px)');
   });
 
-  it('keeps getComputedStyle and querySelector O(1) across 200 uncontrolled bounded moves while tracking live size', () => {
+  it('keeps getComputedStyle and querySelector O(1) across 200 uncontrolled bounded moves', () => {
     const parent = document.createElement('div');
     parent.className = 'perf-bounds';
     Object.defineProperty(parent, 'clientWidth', { configurable: true, value: 500 });

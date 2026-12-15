@@ -112,6 +112,22 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (this.state.dragging) this.setState({dragging: false});
   }
 
+  override componentDidUpdate(_prevProps: Partial<DraggableProps>, prevState: DraggableState): void {
+    if (this._directDOM && this.state.prevPropsPosition !== prevState.prevPropsPosition) {
+      const node = this.findDOMNode();
+      if (node) {
+        if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
+        else node.style.transform = this._lastTransform;
+      }
+    }
+  }
+
+  private _canDirectDOM(node: HTMLElement): boolean {
+    if (this._isHostChild) return true;
+    const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
+    return normTransform(actual) === normTransform(this._lastTransform);
+  }
+
   private _clearBoundsCache(): void {
     this._insetsCache = null;
     this._boundNodeCache = null;
@@ -172,15 +188,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       if (this.props.onStart(e, data) === false) return false;
     }
     this._clearBoundsCache();
-    // Direct DOM mutation is safe for host elements and custom components that forward
-    // style.transform unmodified to `node`. If a custom component composes or redirects
-    // transform (e.g. `rotate(...)`, `rem`, or inner child), fall back to React state.
-    if (this._isHostChild) {
-      this._directDOM = true;
-    } else {
-      const actual = this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
-      this._directDOM = normTransform(actual) === normTransform(this._lastTransform);
-    }
+    this._directDOM = this._canDirectDOM(node);
     this.setState({dragging: true, dragged: true});
   }
 
@@ -231,6 +239,9 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._y = y;
     this._slackX = slackX;
     this._slackY = slackY;
+    if (this._directDOM && !this._isHostChild && !this._canDirectDOM(node)) {
+      this._directDOM = false;
+    }
     if (this._directDOM) {
       this._applyTransform(node, x, y, true);
     } else {
@@ -263,6 +274,9 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     if (this.props.position) {
       this._x = this.props.position.x;
       this._y = this.props.position.y;
+    }
+    if (this._directDOM && !this._isHostChild && !this._canDirectDOM(node)) {
+      this._directDOM = false;
     }
     if (this._directDOM) {
       this._applyTransform(node, this._x, this._y, false);

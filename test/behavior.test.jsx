@@ -312,6 +312,17 @@ describe('Public behavioral contract tests', () => {
       expect(child.style.transform).toBe('translate(350px,0px)');
 
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 500, y: 0 })); });
+
+      // Second drag after margin change (with no onDrag) must pick up fresh insets
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => ({
+        paddingLeft: '0px', paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px',
+        marginLeft: '0px', marginTop: '0px', marginRight: el === child ? '40px' : '0px', marginBottom: '0px',
+        borderLeftWidth: '0px', borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px',
+      }));
+      act(() => { child.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 500, y: 0 })); });
+      expect(child.style.transform).toBe('translate(310px,0px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 500, y: 0 })); });
     });
 
     it('resolves CSS selector bounds and throws on missing selector on move (not start)', () => {
@@ -467,6 +478,27 @@ describe('Public behavioral contract tests', () => {
       expect(outer.style.transform).toBe('');
       expect(inner.style.transform).toBe('translate(30px,30px)');
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 30, y: 30 })); });
+      expect(outer.style.transform).toBe('');
+      expect(inner.style.transform).toBe('translate(30px,30px)');
+
+      const TiltOnDrag = React.forwardRef(function TiltOnDrag({ style, className, ...rest }, ref) {
+        const dragging = (className || '').includes('react-draggable-dragging');
+        const transform = dragging ? `${style.transform} rotate(5deg)` : style.transform;
+        return <div ref={ref} className={className} {...rest} style={{ ...style, transform }} />;
+      });
+      const { getByTestId: get3 } = render(
+        <WrapDraggable><TiltOnDrag data-testid="tilt" /></WrapDraggable>
+      );
+      const tilt = get3('tilt');
+      expect(tilt.style.transform).toBe('translate(0px,0px)');
+      act(() => { tilt.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      expect(tilt.style.transform).toBe('translate(0px,0px) rotate(5deg)');
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 30, y: 30 })); });
+      expect(tilt.style.transform).toBe('translate(30px,30px) rotate(5deg)');
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 40, y: 40 })); });
+      expect(tilt.style.transform).toBe('translate(40px,40px) rotate(5deg)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 40, y: 40 })); });
+      expect(tilt.style.transform).toBe('translate(40px,40px)');
     });
 
     it('preserves live drag transform when an unrelated parent re-render occurs mid-drag', () => {
