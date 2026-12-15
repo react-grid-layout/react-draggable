@@ -208,6 +208,26 @@ describe('Draggable', () => {
     // (test/browser/browser.test.js) because jsdom doesn't support coordinate
     // calculations. See 'should honor x axis constraint' and 'should honor y axis constraint'.
 
+    it.each(['x', 'y', 'none'])('keeps the displayed position after releasing axis="%s"', axis => {
+      const onStop = vi.fn();
+      const draggable = axis => (
+        <DraggableWrapper axis={axis} defaultPosition={{ x: 5, y: 10 }} onStop={onStop}>
+          <div />
+        </DraggableWrapper>
+      );
+      const { container, rerender } = render(draggable(axis));
+      const node = container.firstChild;
+
+      act(() => startDrag(node, { x: 0, y: 0 }));
+      act(() => moveDrag({ x: 30, y: 40 }));
+      act(() => endDrag(node, { x: 30, y: 40 }));
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 35, y: 50 });
+      const position = node.style.transform;
+
+      rerender(draggable('both'));
+      expect(node.style.transform).toBe(position);
+    });
+
     it('should not move when axis="none"', () => {
       const { container } = render(
         <DraggableWrapper axis="none">

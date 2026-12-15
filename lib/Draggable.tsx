@@ -359,6 +359,11 @@ class Draggable extends React.Component<Partial<DraggableProps>, DraggableState>
       const {x, y} = this.props.position;
       newState.x = x;
       newState.y = y;
+    } else {
+      // Keep the displayed position when a restricted axis is later enabled.
+      // Callbacks above still receive movement on both axes.
+      if (!canDragX(this)) newState.x = this.props.defaultPosition.x;
+      if (!canDragY(this)) newState.y = this.props.defaultPosition.y;
     }
 
     this.setState(newState as DraggableState);
