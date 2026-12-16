@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { DraggableCore } from '../lib/Draggable';
-import { simulateDrag, startDrag, moveDrag, endDrag, createTouchEvent } from './testUtils';
+import { simulateDrag, startDrag, moveDrag, endDrag, createTouchEvent, createMouseEvent } from './testUtils';
 
 // Helper wrapper component that provides nodeRef (required in React 19)
 function DraggableCoreWrapper({ children, coreRef, ...props }) {
@@ -133,6 +133,36 @@ describe('DraggableCore', () => {
   });
 
   describe('cancellation', () => {
+    it('preserves mouse coordinates when onDrag cancels', () => {
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={() => false} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      startDrag(container.firstChild, { x: 10, y: 20 });
+      moveDrag({ x: 30, y: 50 });
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 30, y: 50, deltaX: 20, deltaY: 30 });
+    });
+
+    it('stops touch movement when onDrag cancels', () => {
+      const onDrag = vi.fn(() => false);
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={onDrag} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 30, clientY: 50 }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 30, y: 50, deltaX: 20, deltaY: 30 });
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 40, clientY: 60 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 40, clientY: 60 }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
     it('should cancel drag when onStart returns false', () => {
       const onStart = vi.fn(() => false);
       const onDrag = vi.fn();
@@ -387,6 +417,214 @@ describe('DraggableCore', () => {
   });
 
   describe('touch events', () => {
+    it('ends a drag when the browser cancels its touch', () => {
+      const onDrag = vi.fn();
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={onDrag} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      const node = container.firstChild;
+      node.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const move = createTouchEvent('touchmove', { identifier: 0, clientX: 20, clientY: 30 });
+      document.dispatchEvent(move);
+
+      const otherCancel = createTouchEvent('touchcancel', { identifier: 1 });
+      otherCancel.targetTouches = move.targetTouches;
+      document.dispatchEvent(otherCancel);
+      expect(onStop).not.toHaveBeenCalled();
+
+      const cancel = createTouchEvent('touchcancel', { identifier: 0, clientX: 25, clientY: 35 });
+      document.dispatchEvent(cancel);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledWith(cancel, expect.objectContaining({ node, x: 25, y: 35 }));
+
+      document.dispatchEvent(move);
+      document.dispatchEvent(createTouchEvent('touchend', { identifier: 0 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes its own listeners, with capture, when the drag ends', () => {
+      const coreRef = React.createRef();
+      const { container } = render(<DraggableCoreWrapper coreRef={coreRef}><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart'));
+      const remove = vi.spyOn(document, 'removeEventListener');
+      document.dispatchEvent(createTouchEvent('touchend'));
+      const capture = { capture: true };
+      expect(remove).toHaveBeenCalledWith('touchcancel', coreRef.current.handleDragStop, capture);
+      expect(remove).toHaveBeenCalledWith('touchend', coreRef.current.handleDragStop, capture);
+      expect(remove).toHaveBeenCalledWith('touchmove', coreRef.current.handleDrag, capture);
+      remove.mockRestore();
+    });
+
+    it('does not throw when a child onStop unmounts the whole tree mid-release', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const parentStop = vi.fn();
+      let unmountTree;
+      const view = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={() => unmountTree()}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      unmountTree = view.unmount;
+      view.container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchend'));
+      window.removeEventListener('error', onError);
+      expect(errors).toEqual([]);
+      expect(parentStop).not.toHaveBeenCalled();
+    });
+
+    it('finishes every nested drag when a child onStop throws', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const calls = [];
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={() => calls.push('parentDrag')} onStop={() => calls.push('parentStop')}>
+          <div>
+            <DraggableCoreWrapper
+              onDrag={() => calls.push('childDrag')}
+              onStop={() => { calls.push('childStop'); throw new Error('boom'); }}
+            >
+              <span />
+            </DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { identifier: 3 }));
+      document.dispatchEvent(createTouchEvent('touchcancel', { identifier: 3 }));
+      document.body.dispatchEvent(createTouchEvent('touchstart', { identifier: 3 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { identifier: 3, clientX: 50 }));
+      window.removeEventListener('error', onError);
+      expect(errors.map((e) => e.message)).toEqual(['boom']);
+      expect(calls).toEqual(['childStop', 'parentStop']);
+    });
+
+    it('returns false from handleDragStop when onStop vetoes', () => {
+      const coreRef = React.createRef();
+      const { container } = render(<DraggableCoreWrapper coreRef={coreRef} onStop={() => false}><div /></DraggableCoreWrapper>);
+      startDrag(container.firstChild, { x: 0, y: 0 });
+      expect(coreRef.current.handleDragStop(createMouseEvent('mouseup'))).toBe(false);
+      expect(coreRef.current.dragging).toBe(true);
+    });
+
+    it('runs a vetoing parent onStop once per native release', () => {
+      const parentStop = vi.fn(() => false);
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('detaches touch listeners when the same node is then pressed with the mouse', () => {
+      const onDrag = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onDrag={onDrag}><div /></DraggableCoreWrapper>);
+      const node = container.firstChild;
+      node.dispatchEvent(createTouchEvent('touchstart'));
+      startDrag(node, { x: 0, y: 0 });
+      endDrag(node, { x: 0, y: 0 });
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(onDrag).not.toHaveBeenCalled();
+    });
+
+    it('ignores another finger lifting while the dragged touch is still down', () => {
+      const onStop = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onStop={onStop}><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const end = createTouchEvent('touchend', { identifier: 1 });
+      end.targetTouches = [{ identifier: 0, clientX: 0, clientY: 0 }];
+      document.dispatchEvent(end);
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it('ignores moves of another finger that leave the dragged touch in targetTouches', () => {
+      const onDrag = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onDrag={onDrag}><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const move = createTouchEvent('touchmove', { identifier: 1, clientX: 50, clientY: 50 });
+      move.targetTouches = [{ identifier: 0, clientX: 30, clientY: 30 }, ...move.targetTouches];
+      document.dispatchEvent(move);
+      expect(onDrag).not.toHaveBeenCalled();
+    });
+
+    it('cleans up the touch drag when a mouse press lands on another draggable', () => {
+      const onDrag = vi.fn();
+      const { container } = render(
+        <div>
+          <DraggableCoreWrapper onDrag={onDrag}><div id="a" /></DraggableCoreWrapper>
+          <DraggableCoreWrapper disabled><div id="b" /></DraggableCoreWrapper>
+        </div>
+      );
+      container.querySelector('#a').dispatchEvent(createTouchEvent('touchstart'));
+      startDrag(container.querySelector('#b'), { x: 0, y: 0 });
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(onDrag).not.toHaveBeenCalled();
+    });
+
+    it('still ends the parent drag when the child stops propagation of the release', () => {
+      const parentStop = vi.fn();
+      const parentDrag = vi.fn();
+      const swallow = (e) => e.stopImmediatePropagation();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={parentDrag} onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={swallow}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 10, clientY: 20 }));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(parentDrag).not.toHaveBeenCalled();
+    });
+
+    it('still ends the parent drag when the child stops propagation of a cancel', () => {
+      const parentStop = vi.fn();
+      const swallow = (e) => e.stopImmediatePropagation();
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={swallow}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a nested touch drag at its last accepted position when the child stops a move', () => {
+      const parentStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onDrag={(e) => e.stopImmediatePropagation()}>
+              <span />
+            </DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 40, clientY: 50 }));
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 60, clientY: 70 }));
+      expect(parentStop.mock.calls[0][1]).toMatchObject({ x: 10, y: 20, deltaX: 0, deltaY: 0 });
+    });
+
     it('should handle touch start', () => {
       const onStart = vi.fn();
       const { container } = render(

@@ -28,9 +28,10 @@ export function createTouchEvent(type, { clientX = 0, clientY = 0, identifier = 
   };
 
   const touchEvent = new Event(type, { bubbles: true, cancelable: true });
-  touchEvent.targetTouches = type === 'touchend' ? [] : [touch];
+  const active = type !== 'touchend' && type !== 'touchcancel';
+  touchEvent.targetTouches = active ? [touch] : [];
   touchEvent.changedTouches = [touch];
-  touchEvent.touches = type === 'touchend' ? [] : [touch];
+  touchEvent.touches = active ? [touch] : [];
 
   return touchEvent;
 }

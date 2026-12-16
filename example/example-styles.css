@@ -248,15 +248,18 @@ p a:hover {
 /* === SPECIAL STATES === */
 .no-pointer-events {
   pointer-events: none;
+  opacity: 0.85;
 }
 
 .hovered {
-  background: linear-gradient(145deg, rgba(255, 0, 170, 0.2) 0%, rgba(30, 30, 45, 0.9) 100%) !important;
+  background: linear-gradient(145deg, rgba(255, 0, 170, 0.35) 0%, rgba(30, 30, 45, 0.95) 100%) !important;
   border-color: var(--cyber-magenta) !important;
+  box-shadow: var(--glow-magenta) !important;
 }
 
 .drop-target {
   border-style: dashed;
+  border-width: 2px;
 }
 
 /* === REM POSITION FIX === */
@@ -319,7 +322,12 @@ p a:hover {
 }
 
 /* === PREVENT TEXT SELECTION DURING DRAG === */
-body:has(.react-draggable-dragging) {
+.react-draggable:not(.no-cursor),
+.react-draggable .cursor,
+body.react-draggable-transparent-selection,
+body.react-draggable-transparent-selection *,
+body:has(.react-draggable-dragging),
+body:has(.react-draggable-dragging) * {
   user-select: none;
   -webkit-user-select: none;
 }

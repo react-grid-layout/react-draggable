@@ -1,14 +1,14 @@
 import * as React from 'react';
-import PropTypes from 'prop-types';
-import ReactDOM from 'react-dom';
-import { clsx } from 'clsx';
-import {createCSSTransform, createSVGTransform} from './utils/domFns';
-import {canDragX, canDragY, createDraggableData, getBoundPosition} from './utils/positionFns';
-import {dontSetMe} from './utils/shims';
-import DraggableCore from './DraggableCore';
-import type {ControlPosition, PositionOffsetControlPosition, DraggableCoreProps, DraggableCoreDefaultProps} from './DraggableCore';
-import log from './utils/log';
-import type {Bounds, DraggableEventHandler} from './utils/types';
+import {computeBounds, getTranslation, isNum, isSVGElement, log, readBoxInsets, resolveBoundNode} from './utils/dom';
+import type {BoxInsets} from './utils/dom';
+import DraggableCore, {noop} from './DraggableCore';
+import type {
+  ControlPosition,
+  DraggableCoreDefaultProps,
+  DraggableCoreProps,
+  PositionOffsetControlPosition,
+} from './DraggableCore';
+import type {Bounds, MouseTouchEvent} from './utils/types';
 import type {ReactElement} from 'react';
 
 type DraggableState = {
@@ -35,158 +35,13 @@ export type DraggableProps = DraggableCoreProps & DraggableDefaultProps & {
   position: ControlPosition,
 };
 
-//
-// Define <Draggable>
-//
+const normTransform = (s: string): string => s.replace(/\s+/g, '');
 
-// Public-facing prop shape: every prop is optional for consumers because the
-// required ones are supplied by `defaultProps`. This reproduces the historical
-// hand-written declaration `React.Component<Partial<DraggableProps>, {}>` so the
-// auto-generated .d.ts stays API-compatible with the old typings.
-class Draggable extends React.Component<Partial<DraggableProps>, DraggableState> {
-
-  // Internally, defaultProps guarantees every prop is present at runtime, so we
-  // narrow `this.props` back to the fully-resolved type for type-safe access.
+class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   declare props: DraggableProps;
 
-  static displayName?: string = 'Draggable';
+  static displayName: string | undefined = 'Draggable';
 
-  // Both the annotation and the `?` are load-bearing:
-  //  - The index-signature annotation stops tsc from inferring the
-  //    PropTypes.Requireable<...> types and emitting `import PropTypes from
-  //    'prop-types'` into the generated public .d.ts, which would force consumers
-  //    to install @types/prop-types (the v4.5.0 hand-written typings had none).
-  //  - The `?` keeps `propTypes` from being a *required* member of the public
-  //    type. React <= 18's JSX LibraryManagedAttributes only consults a
-  //    component's `propTypes` when it is required (`C extends {propTypes: ...}`);
-  //    when it does, this index-signature `propTypes` makes `defaultProps` stop
-  //    marking props optional, so consumers are forced to pass every prop.
-  //    Optional dodges that branch; React 19 ignores `propTypes` entirely. The
-  //    typings/tsconfig.react18.json check guards against a regression here.
-  // Do not remove. See lib/DraggableCore.tsx for the same guard.
-  static propTypes?: {[key: string]: unknown} = {
-    // Accepts all props <DraggableCore> accepts.
-    ...DraggableCore.propTypes,
-
-    /**
-     * `axis` determines which axis the draggable can move.
-     *
-     *  Note that all callbacks will still return data as normal. This only
-     *  controls flushing to the DOM.
-     *
-     * 'both' allows movement horizontally and vertically.
-     * 'x' limits movement to horizontal axis.
-     * 'y' limits movement to vertical axis.
-     * 'none' limits all movement.
-     *
-     * Defaults to 'both'.
-     */
-    axis: PropTypes.oneOf(['both', 'x', 'y', 'none']),
-
-    /**
-     * `bounds` determines the range of movement available to the element.
-     * Available values are:
-     *
-     * 'parent' restricts movement within the Draggable's parent node.
-     *
-     * Alternatively, pass an object with the following properties, all of which are optional:
-     *
-     * {left: LEFT_BOUND, right: RIGHT_BOUND, bottom: BOTTOM_BOUND, top: TOP_BOUND}
-     *
-     * All values are in px.
-     *
-     * Example:
-     *
-     * ```jsx
-     *   let App = React.createClass({
-     *       render: function () {
-     *         return (
-     *            <Draggable bounds={{right: 300, bottom: 300}}>
-     *              <div>Content</div>
-     *           </Draggable>
-     *         );
-     *       }
-     *   });
-     * ```
-     */
-    bounds: PropTypes.oneOfType([
-      PropTypes.shape({
-        left: PropTypes.number,
-        right: PropTypes.number,
-        top: PropTypes.number,
-        bottom: PropTypes.number
-      }),
-      PropTypes.string,
-      PropTypes.oneOf([false])
-    ]),
-
-    defaultClassName: PropTypes.string,
-    defaultClassNameDragging: PropTypes.string,
-    defaultClassNameDragged: PropTypes.string,
-
-    /**
-     * `defaultPosition` specifies the x and y that the dragged item should start at
-     *
-     * Example:
-     *
-     * ```jsx
-     *      let App = React.createClass({
-     *          render: function () {
-     *              return (
-     *                  <Draggable defaultPosition={{x: 25, y: 25}}>
-     *                      <div>I start with transformX: 25px and transformY: 25px;</div>
-     *                  </Draggable>
-     *              );
-     *          }
-     *      });
-     * ```
-     */
-    defaultPosition: PropTypes.shape({
-      x: PropTypes.number,
-      y: PropTypes.number
-    }),
-    positionOffset: PropTypes.shape({
-      x: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-      y: PropTypes.oneOfType([PropTypes.number, PropTypes.string])
-    }),
-
-    /**
-     * `position`, if present, defines the current position of the element.
-     *
-     *  This is similar to how form elements in React work - if no `position` is supplied, the component
-     *  is uncontrolled.
-     *
-     * Example:
-     *
-     * ```jsx
-     *      let App = React.createClass({
-     *          render: function () {
-     *              return (
-     *                  <Draggable position={{x: 25, y: 25}}>
-     *                      <div>I start with transformX: 25px and transformY: 25px;</div>
-     *                  </Draggable>
-     *              );
-     *          }
-     *      });
-     * ```
-     */
-    position: PropTypes.shape({
-      x: PropTypes.number,
-      y: PropTypes.number
-    }),
-
-    /**
-     * These properties should be defined on the child, not here.
-     */
-    className: dontSetMe,
-    style: dontSetMe,
-    transform: dontSetMe
-  };
-
-  // Typed as the full `DraggableProps` (not just the default-provided subset) so
-  // React's JSX LibraryManagedAttributes treats EVERY prop as optional for
-  // consumers, matching the historical hand-written typings. At runtime only the
-  // default-able props are actually populated.
   static defaultProps: DraggableProps = {
     ...DraggableCore.defaultProps,
     axis: 'both',
@@ -195,179 +50,262 @@ class Draggable extends React.Component<Partial<DraggableProps>, DraggableState>
     defaultClassNameDragging: 'react-draggable-dragging',
     defaultClassNameDragged: 'react-draggable-dragged',
     defaultPosition: {x: 0, y: 0},
-    scale: 1
+    scale: 1,
   } as unknown as DraggableProps;
 
-  // React 16.3+
-  // Arity (props, state)
-  static getDerivedStateFromProps({position}: DraggableProps, {prevPropsPosition}: DraggableState): Partial<DraggableState> | null {
-    // Set x/y if a new position is provided in props that is different than the previous.
-    if (
-      position &&
-      (!prevPropsPosition ||
-        position.x !== prevPropsPosition.x || position.y !== prevPropsPosition.y
-      )
-    ) {
+  static getDerivedStateFromProps(
+    {position}: Partial<DraggableProps>,
+    {prevPropsPosition}: DraggableState
+  ): Partial<DraggableState> | null {
+    if (position && (!prevPropsPosition || position.x !== prevPropsPosition.x || position.y !== prevPropsPosition.y)) {
       log('Draggable: getDerivedStateFromProps %j', {position, prevPropsPosition});
-      return {
-        x: position.x,
-        y: position.y,
-        prevPropsPosition: {...position}
-      };
+      return {x: position.x, y: position.y, prevPropsPosition: {...position}};
     }
     return null;
   }
 
+  private _x: number;
+  private _y: number;
+  private _slackX = 0;
+  private _slackY = 0;
+  private _lastPropPos: ControlPosition | null;
+  private _isHostChild = true;
+  private _directDOM = true;
+  private _lastTransform = '';
+  private _directWritten: string | null = null;
+  private _directRaw: string | null = null;
+  // Cached CSS box insets (padding/margin/border) for string bounds when onDrag is a noop.
+  // Live geometry (clientWidth/clientHeight/offsetLeft/offsetTop) is always read fresh.
+  private _insetsCache: BoxInsets | null = null;
+  private _boundNodeCache: HTMLElement | null = null;
+  private _boundsKey: string | null = null;
+
   constructor(props: DraggableProps) {
     super(props);
-
-    this.state = {
-      // Whether or not we are currently dragging.
-      dragging: false,
-
-      // Whether or not we have been dragged before.
-      dragged: false,
-
-      // Current transform x and y.
-      x: props.position ? props.position.x : props.defaultPosition.x,
-      y: props.position ? props.position.y : props.defaultPosition.y,
-
-      prevPropsPosition: {...props.position},
-
-      // Used for compensating for out-of-bounds drags
-      slackX: 0, slackY: 0,
-
-      // Can only determine if SVG after mounting
-      isElementSVG: false
-    };
+    this._applyCoreScale = false;
+    const x = props.position ? props.position.x : props.defaultPosition.x;
+    const y = props.position ? props.position.y : props.defaultPosition.y;
+    const prevPropsPosition = {...props.position};
+    this.state = {dragging: false, dragged: false, x, y, prevPropsPosition, slackX: 0, slackY: 0, isElementSVG: false};
+    this._x = x;
+    this._y = y;
+    this._lastPropPos = prevPropsPosition;
 
     if (props.position && !(props.onDrag || props.onStop)) {
       // oxlint-disable-next-line no-console
-      console.warn('A `position` was applied to this <Draggable>, without drag handlers. This will make this ' +
+      console.warn(
+        'A `position` was applied to this <Draggable>, without drag handlers. This will make this ' +
         'component effectively undraggable. Please attach `onDrag` or `onStop` handlers so you can adjust the ' +
-        '`position` of this element.');
+        '`position` of this element.'
+      );
     }
   }
 
-  componentDidMount() {
-    // Check to see if the element passed is an instanceof SVGElement
-    if(typeof window.SVGElement !== 'undefined' && this.findDOMNode() instanceof window.SVGElement) {
+  override componentDidMount(): void {
+    super.componentDidMount();
+    if (isSVGElement(this.findDOMNode())) {
       this.setState({isElementSVG: true});
     }
   }
 
-  componentWillUnmount() {
-    if (this.state.dragging) {
-      this.setState({dragging: false}); // prevents invariant if unmounted while dragging
+  override componentWillUnmount(): void {
+    super.componentWillUnmount();
+    this._clearBoundsCache();
+    if (this.state.dragging) this.setState({dragging: false});
+  }
+
+  private _readTransform(node: HTMLElement): string {
+    return this.state.isElementSVG ? (node.getAttribute('transform') || '') : node.style.transform;
+  }
+
+  override componentDidUpdate(): void {
+    const written = this._directWritten;
+    if (written === null) return;
+    const node = this.findDOMNode();
+    if (node && this._readTransform(node) === written) {
+      if (this._lastTransform === this._directRaw) return;
+      if (this.state.isElementSVG) node.setAttribute('transform', this._lastTransform);
+      else node.style.transform = this._lastTransform;
+    }
+    this._directWritten = null;
+    this._directRaw = null;
+  }
+
+  private _canDirectDOM(node: HTMLElement): boolean {
+    if (this._isHostChild) return true;
+    const actual = this._readTransform(node);
+    return actual === this._directWritten || normTransform(actual) === normTransform(this._lastTransform);
+  }
+
+  private _clearBoundsCache(): void {
+    this._insetsCache = null;
+    this._boundNodeCache = null;
+    this._boundsKey = null;
+  }
+
+  private _syncPropPos(): void {
+    if (this.state.prevPropsPosition !== this._lastPropPos) {
+      this._lastPropPos = this.state.prevPropsPosition;
+      this._x = this.state.x;
+      this._y = this.state.y;
     }
   }
 
-  // React 19 removed ReactDOM.findDOMNode, so nodeRef is now required.
-  // For backward compatibility with React 18 and earlier, we still support findDOMNode if available.
-  findDOMNode(): HTMLElement | null {
-    if (this.props?.nodeRef) {
-      return this.props.nodeRef.current;
-    }
-    // ReactDOM.findDOMNode was removed from React 19's type defs (and runtime),
-    // so access it dynamically to stay compatible with React 18 and earlier.
-    const legacyReactDOM = ReactDOM as unknown as {
-      findDOMNode?: (instance: unknown) => HTMLElement | null;
-    };
-    if (typeof legacyReactDOM.findDOMNode === 'function') {
-      return legacyReactDOM.findDOMNode(this) as HTMLElement | null;
-    }
-    return null;
+  private _applyTransform(node: HTMLElement, x: number, y: number, dragging: boolean): void {
+    const {axis, defaultPosition, position, positionOffset} = this.props;
+    const draggable = !position || dragging;
+    const valid = position || defaultPosition;
+    const tx = (axis === 'both' || axis === 'x') && draggable ? x : valid.x;
+    const ty = (axis === 'both' || axis === 'y') && draggable ? y : valid.y;
+    const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
+    if (val === this._lastTransform) return;
+    this._lastTransform = val;
+    if (this.state.isElementSVG) node.setAttribute('transform', val);
+    else node.style.transform = val;
+    this._directWritten = dragging ? this._readTransform(node) : null;
+    this._directRaw = dragging ? val : null;
   }
 
-  onDragStart: DraggableEventHandler = (e, coreData) => {
-    log('Draggable: onDragStart: %j', coreData);
+  private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
+    if (typeof bounds !== 'string') return bounds;
+    // When user supplies onDrag, layout/CSS/DOM can change inside the callback,
+    // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
+    if (this.props.onDrag !== noop) {
+      const bn = resolveBoundNode(node, bounds);
+      return computeBounds(node, bn, readBoxInsets(node, bn));
+    }
+    if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
+      const bn = resolveBoundNode(node, bounds);
+      this._boundNodeCache = bn;
+      this._insetsCache = readBoxInsets(node, bn);
+      this._boundsKey = bounds;
+    }
+    return computeBounds(node, this._boundNodeCache, this._insetsCache);
+  }
 
-    // Short-circuit if user's callback killed it.
-    const shouldStart = this.props.onStart(e, createDraggableData(this, coreData));
-    // Kills start event on core as well, so move handlers are never bound.
-    if (shouldStart === false) return false;
-
+  protected override _emitStart(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
+    this._syncPropPos();
+    if (this.props.onStart !== noop) {
+      const dx = coreDx / this.props.scale;
+      const dy = coreDy / this.props.scale;
+      const data = {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y};
+      if (this.props.onStart(e, data) === false) return false;
+    }
+    this._clearBoundsCache();
+    this._directWritten = null;
+    this._directDOM = this._canDirectDOM(node);
     this.setState({dragging: true, dragged: true});
-  };
+  }
 
-  onDrag: DraggableEventHandler = (e, coreData) => {
+  protected override _emitDrag(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
     if (!this.state.dragging) return false;
-    log('Draggable: onDrag: %j', coreData);
+    this._syncPropPos();
 
-    const uiData = createDraggableData(this, coreData);
+    const scale = this.props.scale;
+    let dx = coreDx / scale;
+    let dy = coreDy / scale;
+    let x = this._x + dx;
+    let y = this._y + dy;
+    let slackX = 0;
+    let slackY = 0;
 
-    const newState = {
-      x: uiData.x,
-      y: uiData.y,
-      slackX: 0,
-      slackY: 0,
-    };
-
-    // Keep within bounds.
-    if (this.props.bounds) {
-      // Save original x and y.
-      const {x, y} = newState;
-
-      // Add slack to the values used to calculate bound position. This will ensure that if
-      // we start removing slack, the element won't react to it right away until it's been
-      // completely removed.
-      newState.x += this.state.slackX;
-      newState.y += this.state.slackY;
-
-      // Get bound position. This will ceil/floor the x and y within the boundaries.
-      const [newStateX, newStateY] = getBoundPosition(this, newState.x, newState.y);
-      newState.x = newStateX;
-      newState.y = newStateY;
-
-      // Recalculate slack by noting how much was shaved by the boundPosition handler.
-      newState.slackX = this.state.slackX + (x - newState.x);
-      newState.slackY = this.state.slackY + (y - newState.y);
-
-      // Update the event we fire to reflect what really happened after bounds took effect.
-      uiData.x = newState.x;
-      uiData.y = newState.y;
-      uiData.deltaX = newState.x - this.state.x;
-      uiData.deltaY = newState.y - this.state.y;
+    const {bounds} = this.props;
+    if (bounds) {
+      const origX = x;
+      const origY = y;
+      const resolved = this._resolveBounds(node, bounds);
+      x += this._slackX;
+      y += this._slackY;
+      if (isNum(resolved.right)) x = Math.min(x, resolved.right);
+      if (isNum(resolved.bottom)) y = Math.min(y, resolved.bottom);
+      if (isNum(resolved.left)) x = Math.max(x, resolved.left);
+      if (isNum(resolved.top)) y = Math.max(y, resolved.top);
+      slackX = this._slackX + (origX - x);
+      slackY = this._slackY + (origY - y);
+      dx = x - this._x;
+      dy = y - this._y;
     }
 
-    // Short-circuit if user's callback killed it.
-    const shouldUpdate = this.props.onDrag(e, uiData);
-    if (shouldUpdate === false) return false;
-
-    this.setState(newState);
-  };
-
-  onDragStop: DraggableEventHandler = (e, coreData) => {
-    if (!this.state.dragging) return false;
-
-    // Short-circuit if user's callback killed it.
-    const shouldContinue = this.props.onStop(e, createDraggableData(this, coreData));
-    if (shouldContinue === false) return false;
-
-    log('Draggable: onDragStop: %j', coreData);
-
-    const newState: Partial<DraggableState> = {
-      dragging: false,
-      slackX: 0,
-      slackY: 0
-    };
-
-    // If this is a controlled component, the result of this operation will be to
-    // revert back to the old position. We expect a handler on `onDragStop`, at the least.
-    const controlled = Boolean(this.props.position);
-    if (controlled) {
-      const {x, y} = this.props.position;
-      newState.x = x;
-      newState.y = y;
+    if (this.props.onDrag !== noop) {
+      if (this.props.onDrag(e, {node, x, y, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false) {
+        return false;
+      }
     }
 
-    this.setState(newState as DraggableState);
-  };
+    if (!this.mounted) return;
+    this._x = x;
+    this._y = y;
+    this._slackX = slackX;
+    this._slackY = slackY;
+    this._directDOM &&= this._canDirectDOM(node);
+    if (this._directDOM) {
+      this._applyTransform(node, x, y, true);
+    } else {
+      this.setState({x, y, slackX, slackY});
+    }
+  }
 
-  render(): ReactElement {
+  protected override _emitStop(
+    e: MouseTouchEvent,
+    node: HTMLElement,
+    _cx: number,
+    _cy: number,
+    coreDx: number,
+    coreDy: number
+  ): void | false {
+    if (!this.state.dragging) return false;
+    this._syncPropPos();
+    if (this.props.onStop !== noop) {
+      const scale = this.props.scale;
+      const dx = coreDx / scale;
+      const dy = coreDy / scale;
+      let vetoed: boolean;
+      try {
+        vetoed = this.props.onStop(e, {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false;
+      } catch (error) {
+        this._settle(node);
+        throw error;
+      }
+      if (vetoed) return false;
+    }
+    this._settle(node);
+  }
+
+  private _settle(node: HTMLElement): void {
+    this._clearBoundsCache();
+    this._slackX = 0;
+    this._slackY = 0;
+    const {axis, position, defaultPosition} = this.props;
+    const rest = position || defaultPosition;
+    if (position || axis === 'y' || axis === 'none') this._x = rest.x;
+    if (position || axis === 'x' || axis === 'none') this._y = rest.y;
+    this._directDOM &&= this._canDirectDOM(node);
+    this._directWritten = null;
+    this._directRaw = null;
+    if (this._directDOM) {
+      this._applyTransform(node, this._x, this._y, false);
+    }
+    this.setState({dragging: false, x: this._x, y: this._y, slackX: 0, slackY: 0});
+  }
+
+  override render(): ReactElement {
+    this._syncPropPos();
     const {
       axis,
-      bounds,
       children,
       defaultPosition,
       defaultClassName,
@@ -375,66 +313,31 @@ class Draggable extends React.Component<Partial<DraggableProps>, DraggableState>
       defaultClassNameDragged,
       position,
       positionOffset,
-      scale,
-      ...draggableCoreProps
     } = this.props;
+    const draggable = !position || this.state.dragging;
+    const valid = position || defaultPosition;
+    const tx = (axis === 'both' || axis === 'x') && draggable ? this._x : valid.x;
+    const ty = (axis === 'both' || axis === 'y') && draggable ? this._y : valid.y;
 
-    let style = {};
-    let svgTransform = null;
+    const onlyChild = React.Children.only(children) as ReactElement<{className?: string, style?: React.CSSProperties}>;
+    this._isHostChild = typeof onlyChild.type === 'string';
 
-    // If this is controlled, we don't want to move it - unless it's dragging.
-    const controlled = Boolean(position);
-    const draggable = !controlled || this.state.dragging;
+    let className = onlyChild.props.className || '';
+    if (defaultClassName) className = className ? `${className} ${defaultClassName}` : defaultClassName;
+    if (this.state.dragging && defaultClassNameDragging) className = className ? `${className} ${defaultClassNameDragging}` : defaultClassNameDragging;
+    if (this.state.dragged && defaultClassNameDragged) className = className ? `${className} ${defaultClassNameDragged}` : defaultClassNameDragged;
 
-    const validPosition = position || defaultPosition;
-    const transformOpts = {
-      // Set left if horizontal drag is enabled
-      x: canDragX(this) && draggable ?
-        this.state.x :
-        validPosition.x,
+    const val = getTranslation(tx, ty, positionOffset, this.state.isElementSVG ? '' : 'px');
+    this._lastTransform = val;
 
-      // Set top if vertical drag is enabled
-      y: canDragY(this) && draggable ?
-        this.state.y :
-        validPosition.y
-    };
-
-    // If this element was SVG, we use the `transform` attribute.
-    if (this.state.isElementSVG) {
-      svgTransform = createSVGTransform(transformOpts, positionOffset);
-    } else {
-      // Add a CSS transform to move the element around. This allows us to move the element around
-      // without worrying about whether or not it is relatively or absolutely positioned.
-      // If the item you are dragging already has a transform set, wrap it in a <span> so <Draggable>
-      // has a clean slate.
-      style = createCSSTransform(transformOpts, positionOffset);
-    }
-
-    // React.Children.only types its return as ReactElement<unknown>; narrow the
-    // single child to an element carrying optional DOM style/className props so
-    // we can read and merge them.
-    const onlyChild = React.Children.only(children) as ReactElement<{
-      className?: string,
-      style?: React.CSSProperties,
-    }>;
-
-    // Mark with class while dragging
-    const className = clsx((onlyChild.props.className || ''), defaultClassName, {
-      [defaultClassNameDragging]: this.state.dragging,
-      [defaultClassNameDragged]: this.state.dragged
-    });
-
-    // Reuse the child provided
-    // This makes it flexible to use whatever element is wanted (div, ul, etc)
-    return (
-      <DraggableCore {...draggableCoreProps} onStart={this.onDragStart} onDrag={this.onDrag} onStop={this.onDragStop}>
-        {React.cloneElement(onlyChild, {
-          className: className,
-          style: {...onlyChild.props.style, ...style},
-          transform: svgTransform
-        } as Partial<{className: string, style: React.CSSProperties, transform: string | null}>)}
-      </DraggableCore>
-    );
+    return React.cloneElement(onlyChild, {
+      className,
+      style: this.state.isElementSVG ? onlyChild.props.style : {...onlyChild.props.style, transform: val},
+      transform: this.state.isElementSVG ? val : null,
+      onMouseDown: this.onMouseDown,
+      onMouseUp: this.onMouseUp,
+      onTouchEnd: this.onTouchEnd,
+    } as Record<string, unknown>);
   }
 }
 

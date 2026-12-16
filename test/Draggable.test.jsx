@@ -208,6 +208,26 @@ describe('Draggable', () => {
     // (test/browser/browser.test.js) because jsdom doesn't support coordinate
     // calculations. See 'should honor x axis constraint' and 'should honor y axis constraint'.
 
+    it.each(['x', 'y', 'none'])('keeps the displayed position after releasing axis="%s"', axis => {
+      const onStop = vi.fn();
+      const draggable = axis => (
+        <DraggableWrapper axis={axis} defaultPosition={{ x: 5, y: 10 }} onStop={onStop}>
+          <div />
+        </DraggableWrapper>
+      );
+      const { container, rerender } = render(draggable(axis));
+      const node = container.firstChild;
+
+      act(() => startDrag(node, { x: 0, y: 0 }));
+      act(() => moveDrag({ x: 30, y: 40 }));
+      act(() => endDrag(node, { x: 30, y: 40 }));
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 35, y: 50 });
+      const position = node.style.transform;
+
+      rerender(draggable('both'));
+      expect(node.style.transform).toBe(position);
+    });
+
     it('should not move when axis="none"', () => {
       const { container } = render(
         <DraggableWrapper axis="none">
@@ -297,6 +317,27 @@ describe('Draggable', () => {
   });
 
   describe('controlled component', () => {
+    it('restores a controlled position after onStop throws', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const onStop = vi.fn(() => { throw new Error('boom'); });
+      const { container } = render(
+        <DraggableWrapper position={{ x: 0, y: 0 }} onStop={onStop}>
+          <div />
+        </DraggableWrapper>
+      );
+      const node = container.firstChild;
+      act(() => startDrag(node, { x: 30, y: 0 }));
+      act(() => moveDrag({ x: 60, y: 0 }));
+      act(() => endDrag(node, { x: 60, y: 0 }));
+      window.removeEventListener('error', onError);
+      expect(errors.map((e) => e.message)).toEqual(['boom']);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(node.classList.contains('react-draggable-dragging')).toBe(false);
+      expect(node.style.transform).toBe('translate(0px,0px)');
+    });
+
     it('should respect position prop changes', () => {
       function ControlledTest() {
         const [position, setPosition] = useState({ x: 0, y: 0 });
@@ -351,6 +392,50 @@ describe('Draggable', () => {
         startDrag(container.firstChild, { x: 0, y: 0 });
       });
       expect(onStart).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('elements adopted from another window', () => {
+    const foreignElement = (tag) => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      const el = document.adoptNode(frame.contentDocument.createElement(tag));
+      expect(el instanceof HTMLElement).toBe(false);
+      return el;
+    };
+
+    it('detects a foreign-realm SVG element', () => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      const svg = document.adoptNode(frame.contentDocument.createElementNS('http://www.w3.org/2000/svg', 'g'));
+      expect(svg instanceof window.SVGElement).toBe(false);
+      const draggableRef = React.createRef();
+      render(<Draggable ref={draggableRef} nodeRef={{ current: svg }}><div /></Draggable>);
+      expect(draggableRef.current.state.isElementSVG).toBe(true);
+    });
+
+    it('starts a drag from a foreign-realm event target', () => {
+      const onStop = vi.fn();
+      const { container } = render(<DraggableWrapper onStop={onStop}><div /></DraggableWrapper>);
+      const node = container.firstChild;
+      const inner = foreignElement('span');
+      node.appendChild(inner);
+
+      act(() => startDrag(inner, { x: 0, y: 0 }));
+      act(() => endDrag(inner, { x: 12, y: 8 }));
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 12, y: 8 });
+    });
+
+    it('resolves bounds="parent" to a foreign-realm parent', () => {
+      const onDrag = vi.fn();
+      const parent = foreignElement('div');
+      document.body.appendChild(parent);
+      const { container } = render(<DraggableWrapper bounds="parent" onDrag={onDrag}><div /></DraggableWrapper>, { container: parent });
+
+      act(() => startDrag(container.firstChild, { x: 0, y: 0 }));
+      act(() => moveDrag({ x: 50, y: 50 }));
+      act(() => endDrag(container.firstChild, { x: 50, y: 50 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
     });
   });
 
