@@ -208,6 +208,26 @@ describe('Draggable', () => {
     // (test/browser/browser.test.js) because jsdom doesn't support coordinate
     // calculations. See 'should honor x axis constraint' and 'should honor y axis constraint'.
 
+    it.each(['x', 'y', 'none'])('keeps the displayed position after releasing axis="%s"', axis => {
+      const onStop = vi.fn();
+      const draggable = axis => (
+        <DraggableWrapper axis={axis} defaultPosition={{ x: 5, y: 10 }} onStop={onStop}>
+          <div />
+        </DraggableWrapper>
+      );
+      const { container, rerender } = render(draggable(axis));
+      const node = container.firstChild;
+
+      act(() => startDrag(node, { x: 0, y: 0 }));
+      act(() => moveDrag({ x: 30, y: 40 }));
+      act(() => endDrag(node, { x: 30, y: 40 }));
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 35, y: 50 });
+      const position = node.style.transform;
+
+      rerender(draggable('both'));
+      expect(node.style.transform).toBe(position);
+    });
+
     it('should not move when axis="none"', () => {
       const { container } = render(
         <DraggableWrapper axis="none">
@@ -351,6 +371,40 @@ describe('Draggable', () => {
         startDrag(container.firstChild, { x: 0, y: 0 });
       });
       expect(onStart).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('elements adopted from another window', () => {
+    const foreignElement = (tag) => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      const el = document.adoptNode(frame.contentDocument.createElement(tag));
+      expect(el instanceof HTMLElement).toBe(false);
+      return el;
+    };
+
+    it('starts a drag from a foreign-realm event target', () => {
+      const onStop = vi.fn();
+      const { container } = render(<DraggableWrapper onStop={onStop}><div /></DraggableWrapper>);
+      const node = container.firstChild;
+      const inner = foreignElement('span');
+      node.appendChild(inner);
+
+      act(() => startDrag(inner, { x: 0, y: 0 }));
+      act(() => endDrag(inner, { x: 12, y: 8 }));
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 12, y: 8 });
+    });
+
+    it('resolves bounds="parent" to a foreign-realm parent', () => {
+      const onDrag = vi.fn();
+      const parent = foreignElement('div');
+      document.body.appendChild(parent);
+      const { container } = render(<DraggableWrapper bounds="parent" onDrag={onDrag}><div /></DraggableWrapper>, { container: parent });
+
+      act(() => startDrag(container.firstChild, { x: 0, y: 0 }));
+      act(() => moveDrag({ x: 50, y: 50 }));
+      act(() => endDrag(container.firstChild, { x: 50, y: 50 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
     });
   });
 

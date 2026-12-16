@@ -133,6 +133,36 @@ describe('DraggableCore', () => {
   });
 
   describe('cancellation', () => {
+    it('preserves mouse coordinates when onDrag cancels', () => {
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={() => false} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      startDrag(container.firstChild, { x: 10, y: 20 });
+      moveDrag({ x: 30, y: 50 });
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 30, y: 50, deltaX: 20, deltaY: 30 });
+    });
+
+    it('stops touch movement when onDrag cancels', () => {
+      const onDrag = vi.fn(() => false);
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={onDrag} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 30, clientY: 50 }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 30, y: 50, deltaX: 20, deltaY: 30 });
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 40, clientY: 60 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 40, clientY: 60 }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
     it('should cancel drag when onStart returns false', () => {
       const onStart = vi.fn(() => false);
       const onDrag = vi.fn();
@@ -387,6 +417,52 @@ describe('DraggableCore', () => {
   });
 
   describe('touch events', () => {
+    it('ends a drag when the browser cancels its touch', () => {
+      const onDrag = vi.fn();
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={onDrag} onStop={onStop}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      const node = container.firstChild;
+      node.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const move = createTouchEvent('touchmove', { identifier: 0, clientX: 20, clientY: 30 });
+      document.dispatchEvent(move);
+
+      const otherCancel = createTouchEvent('touchcancel', { identifier: 1 });
+      otherCancel.targetTouches = move.targetTouches;
+      document.dispatchEvent(otherCancel);
+      expect(onStop).not.toHaveBeenCalled();
+
+      const cancel = createTouchEvent('touchcancel', { identifier: 0, clientX: 25, clientY: 35 });
+      document.dispatchEvent(cancel);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledWith(cancel, expect.objectContaining({ node, x: 25, y: 35 }));
+
+      document.dispatchEvent(move);
+      document.dispatchEvent(createTouchEvent('touchend', { identifier: 0 }));
+      expect(onDrag).toHaveBeenCalledTimes(1);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a nested touch drag at its last accepted position when the child stops a move', () => {
+      const parentStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onDrag={(e) => e.stopImmediatePropagation()}>
+              <span />
+            </DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 40, clientY: 50 }));
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 60, clientY: 70 }));
+      expect(parentStop.mock.calls[0][1]).toMatchObject({ x: 10, y: 20, deltaX: 0, deltaY: 0 });
+    });
+
     it('should handle touch start', () => {
       const onStart = vi.fn();
       const { container } = render(

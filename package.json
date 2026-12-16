@@ -100,7 +100,13 @@
     "test"
   ],
   "peerDependencies": {
+    "@types/react": ">= 16.3.0",
     "react": ">= 16.3.0",
     "react-dom": ">= 16.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
   }
 }

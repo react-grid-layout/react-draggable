@@ -15,6 +15,15 @@ export type BoxInsets = {
   borderW: number, borderH: number,
 };
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+
+export const isNode = (t: unknown): t is Node => typeof (t as Node | null)?.nodeType === 'number';
+const isElementIn = (t: unknown, ns: string): boolean =>
+  isNode(t) && t.nodeType === 1 && (t as Element).namespaceURI === ns;
+export const isSVGElement = (t: unknown): boolean => isElementIn(t, SVG_NS);
+const isHTMLElement = (t: unknown): t is HTMLElement => isElementIn(t, HTML_NS);
+
 export function matchesSelectorAndParentsTo(el: Node, selector: string, baseNode: Node): boolean {
   for (let node: Node | null = el; node; node = node.parentNode) {
     if (typeof (node as Element).matches === 'function' && (node as Element).matches(selector)) return true;
@@ -36,6 +45,10 @@ export function getTranslation(
   return `translate(${ox}, ${oy})${base}`;
 }
 
+export function hasChangedTouch(e: MouseTouchEvent, id: number): boolean {
+  return Array.from(e.changedTouches ?? []).some((t) => t.identifier === id);
+}
+
 export function getTouch(e: MouseTouchEvent, id: number): {clientX: number, clientY: number} | undefined {
   for (const list of [e.targetTouches, e.changedTouches]) {
     if (!list) continue;
@@ -44,12 +57,10 @@ export function getTouch(e: MouseTouchEvent, id: number): {clientX: number, clie
 }
 
 export function resolveBoundNode(node: HTMLElement, bounds: string): HTMLElement {
-  const win = node.ownerDocument.defaultView;
-  if (!win) throw new Error('Cannot resolve the owner window of the draggable node.');
   const boundNode = bounds === 'parent'
     ? node.parentNode
     : (node.getRootNode() as unknown as Element).querySelector(bounds);
-  if (!(boundNode instanceof win.HTMLElement)) {
+  if (!isHTMLElement(boundNode)) {
     throw new Error(`Bounds selector "${bounds}" could not find an element.`);
   }
   return boundNode;

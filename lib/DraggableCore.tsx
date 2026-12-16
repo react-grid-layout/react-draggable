@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom';
 import {
   addUserSelectStyles,
   getTouch,
+  hasChangedTouch,
+  isNode,
   isNum,
   log,
   matchesSelectorAndParentsTo,
@@ -13,14 +15,24 @@ import type {DraggableEventHandler, EventHandler, MouseTouchEvent} from './utils
 export type {DraggableData, DraggableEventHandler, ControlPosition, PositionOffsetControlPosition} from './utils/types';
 
 const eventsFor = {
-  touch: {start: 'touchstart', move: 'touchmove', stop: 'touchend'},
+  touch: {start: 'touchstart', move: 'touchmove', stop: 'touchend', cancel: 'touchcancel'},
   mouse: {start: 'mousedown', move: 'mousemove', stop: 'mouseup'},
 };
 
 let dragEventFor = eventsFor.mouse;
 const CAPTURE: AddEventListenerOptions = {capture: true};
-const TOUCH_START_OPTS: AddEventListenerOptions = {capture: true, passive: false};
+const TOUCH_START_OPTS: AddEventListenerOptions = {passive: false};
 export const noop = (): void => {};
+
+// Nested draggables share one touchstart, so the Touch object keys the drag. Whichever
+// instance sees a touchmove records it; an instance whose own record lags was cut off
+// by stopImmediatePropagation and must not jump to the release point.
+const touchMoves = new WeakMap<object, {last?: Event}>();
+const movesFor = (touch: object): {last?: Event} => {
+  let moves = touchMoves.get(touch);
+  if (!moves) touchMoves.set(touch, (moves = {}));
+  return moves;
+};
 
 export type DraggableCoreDefaultProps = {
   allowAnyClick: boolean,
@@ -70,6 +82,9 @@ export default class DraggableCore<
   touchIdentifier: number | null | undefined = null;
   mounted = false;
 
+  private _moves?: {last?: Event};
+  private _seenMove?: Event;
+
   protected _applyCoreScale = true;
 
   componentDidMount(): void {
@@ -87,6 +102,7 @@ export default class DraggableCore<
     doc.removeEventListener(eventsFor.touch.move, this.handleDrag as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
+    doc.removeEventListener(eventsFor.touch.cancel, this.handleDragStop as EventListener, CAPTURE);
     node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
     if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
   }
@@ -154,7 +170,7 @@ export default class DraggableCore<
     const doc = node.ownerDocument;
     if (
       this.props.disabled ||
-      !(e.target instanceof (doc.defaultView as Window & typeof globalThis).Node) ||
+      !isNode(e.target) ||
       (this.props.handle && !matchesSelectorAndParentsTo(e.target as Node, this.props.handle, node)) ||
       (this.props.cancel && matchesSelectorAndParentsTo(e.target as Node, this.props.cancel, node))
     ) {
@@ -180,9 +196,12 @@ export default class DraggableCore<
     this.dragging = true;
     this.lastX = x;
     this.lastY = y;
+    this._seenMove = undefined;
+    this._moves = typeof touchId === 'number' ? movesFor(pt) : undefined;
 
     doc.addEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
     doc.addEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
+    if (dragEventFor === eventsFor.touch) doc.addEventListener(eventsFor.touch.cancel, this.handleDragStop as EventListener, CAPTURE);
   };
 
   private _step(e: MouseTouchEvent, isStop: boolean): void | false {
@@ -193,7 +212,8 @@ export default class DraggableCore<
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
-    let [x, y] = this._readPoint(pt, node);
+    const cutOff = isStop && this._moves && this._moves.last !== this._seenMove;
+    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(pt, node);
     let dx = x - this.lastX;
     let dy = y - this.lastY;
 
@@ -208,7 +228,7 @@ export default class DraggableCore<
 
     if (!isStop) {
       if (this._emitDrag(e, node, x, y, dx, dy) === false || !this.mounted) {
-        this.handleDragStop(new MouseEvent('mouseup') as MouseTouchEvent);
+        this.handleDragStop(e);
         return;
       }
       this.lastX = x;
@@ -224,17 +244,29 @@ export default class DraggableCore<
       if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
       doc.removeEventListener(dragEventFor.move, this.handleDrag as EventListener, CAPTURE);
       doc.removeEventListener(dragEventFor.stop, this.handleDragStop as EventListener, CAPTURE);
+      doc.removeEventListener(eventsFor.touch.cancel, this.handleDragStop as EventListener, CAPTURE);
     }
 
     this.dragging = false;
+    this._moves = undefined;
     this.lastX = NaN;
     this.lastY = NaN;
   }
 
-  handleDrag: EventHandler<MouseTouchEvent> = (e) => this._step(e, false);
+  handleDrag: EventHandler<MouseTouchEvent> = (e) => {
+    const id = this.touchIdentifier;
+    if (this._moves && typeof id === 'number' && e.type === 'touchmove' && hasChangedTouch(e, id)) {
+      this._moves.last = this._seenMove = e;
+    }
+    return this._step(e, false);
+  };
 
   handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
-    if (this.dragging) return this._step(e, true);
+    if (!this.dragging) return;
+    const id = this.touchIdentifier;
+    const isTouchEnd = e.type === eventsFor.touch.stop || e.type === eventsFor.touch.cancel;
+    if (isTouchEnd && typeof id === 'number' && !hasChangedTouch(e, id)) return;
+    return this._step(e, true);
   };
 
   onMouseDown: EventHandler<MouseTouchEvent> = (e) => { dragEventFor = eventsFor.mouse; return this.handleDragStart(e); };

@@ -184,9 +184,14 @@ try {
   );
   fs.writeFileSync(
     path.join(consumerDir, 'consumer.tsx'),
-    `import Draggable, {DraggableCore} from 'react-draggable';\n` +
+    `import {lazy} from 'react';\n` +
+      `import Draggable, {DraggableCore} from 'react-draggable';\n` +
       `export const Dragged = () => <Draggable><div /></Draggable>;\n` +
-      `export const Core = () => <DraggableCore><div /></DraggableCore>;\n`
+      `export const Core = () => <DraggableCore><div /></DraggableCore>;\n` +
+      `const LazyDraggable = lazy(() => import('react-draggable'));\n` +
+      `const LazyCore = lazy(() => import('react-draggable').then(m => ({default: m.DraggableCore})));\n` +
+      `export const LazyDragged = () => <LazyDraggable><div /></LazyDraggable>;\n` +
+      `export const LazyDraggedCore = () => <LazyCore><div /></LazyCore>;\n`
   );
 
   try {

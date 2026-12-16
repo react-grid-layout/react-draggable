@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {computeBounds, getTranslation, isNum, log, readBoxInsets, resolveBoundNode} from './utils/dom';
+import {computeBounds, getTranslation, isNum, isSVGElement, log, readBoxInsets, resolveBoundNode} from './utils/dom';
 import type {BoxInsets} from './utils/dom';
 import DraggableCore, {noop} from './DraggableCore';
 import type {
@@ -54,7 +54,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   } as unknown as DraggableProps;
 
   static getDerivedStateFromProps(
-    {position}: DraggableProps,
+    {position}: Partial<DraggableProps>,
     {prevPropsPosition}: DraggableState
   ): Partial<DraggableState> | null {
     if (position && (!prevPropsPosition || position.x !== prevPropsPosition.x || position.y !== prevPropsPosition.y)) {
@@ -103,7 +103,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
 
   override componentDidMount(): void {
     super.componentDidMount();
-    if (typeof window.SVGElement !== 'undefined' && this.findDOMNode() instanceof window.SVGElement) {
+    if (isSVGElement(this.findDOMNode())) {
       this.setState({isElementSVG: true});
     }
   }
@@ -281,10 +281,10 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._clearBoundsCache();
     this._slackX = 0;
     this._slackY = 0;
-    if (this.props.position) {
-      this._x = this.props.position.x;
-      this._y = this.props.position.y;
-    }
+    const {axis, position, defaultPosition} = this.props;
+    const rest = position || defaultPosition;
+    if (position || axis === 'y' || axis === 'none') this._x = rest.x;
+    if (position || axis === 'x' || axis === 'none') this._y = rest.y;
     this._directDOM &&= this._canDirectDOM(node);
     this._directWritten = null;
     this._directRaw = null;
