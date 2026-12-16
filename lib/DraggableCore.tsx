@@ -253,8 +253,17 @@ export default class DraggableCore<
       return;
     }
 
-    if (this._emitStop(e, node, x, y, dx, dy) === false || !this.mounted) return false;
+    let vetoed: boolean;
+    try {
+      vetoed = this._emitStop(e, node, x, y, dx, dy) === false || !this.mounted;
+    } catch (error) {
+      this._endDrag();
+      throw error;
+    }
+    if (!vetoed) this._endDrag();
+  }
 
+  private _endDrag(): void {
     const currentNode = this.findDOMNode();
     if (currentNode) {
       const doc = currentNode.ownerDocument;
@@ -292,11 +301,17 @@ export default class DraggableCore<
     if (group.released === e) return;
     group.released = e;
     let result: void | false = undefined;
+    let failure: {error: unknown} | undefined;
     for (const stop of Array.from(group.stops)) {
       if (!group.stops.has(stop)) continue;
-      const r = stop(e);
-      if (stop === this._stop) result = r;
+      try {
+        const r = stop(e);
+        if (stop === this._stop) result = r;
+      } catch (error) {
+        failure ??= {error};
+      }
     }
+    if (failure) throw failure.error;
     return result;
   };
 

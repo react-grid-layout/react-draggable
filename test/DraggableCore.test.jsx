@@ -480,6 +480,32 @@ describe('DraggableCore', () => {
       expect(parentStop).not.toHaveBeenCalled();
     });
 
+    it('finishes every nested drag when a child onStop throws', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const calls = [];
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={() => calls.push('parentDrag')} onStop={() => calls.push('parentStop')}>
+          <div>
+            <DraggableCoreWrapper
+              onDrag={() => calls.push('childDrag')}
+              onStop={() => { calls.push('childStop'); throw new Error('boom'); }}
+            >
+              <span />
+            </DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { identifier: 3 }));
+      document.dispatchEvent(createTouchEvent('touchcancel', { identifier: 3 }));
+      document.body.dispatchEvent(createTouchEvent('touchstart', { identifier: 3 }));
+      document.dispatchEvent(createTouchEvent('touchmove', { identifier: 3, clientX: 50 }));
+      window.removeEventListener('error', onError);
+      expect(errors.map((e) => e.message)).toEqual(['boom']);
+      expect(calls).toEqual(['childStop', 'parentStop']);
+    });
+
     it('runs a vetoing parent onStop once per native release', () => {
       const parentStop = vi.fn(() => false);
       const { container } = render(
