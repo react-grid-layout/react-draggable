@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 72" width="296" height="72" role="img" aria-label="react-draggable">
+  <g transform="translate(4, 4)">
+    <!-- Origin ghost tile -->
+    <rect x="6" y="6" width="34" height="34" rx="4" fill="#64748B" fill-opacity="0.16" stroke="#64748B" stroke-width="1.75" stroke-dasharray="4 3" />
+    <!-- Subtle origin-to-destination cue -->
+    <path d="M13 13 L19 19 M19 15 V19 H15" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <!-- Active dragged tile -->
+    <rect x="24" y="24" width="34" height="34" rx="4" fill="#1E293B" stroke="#F1F5F9" stroke-width="2.25" />
+    <!-- 4-way move mark in Swiss vermilion -->
+    <g fill="none" stroke="#F25444" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="41" y1="32.5" x2="41" y2="49.5" />
+      <line x1="32.5" y1="41" x2="49.5" y2="41" />
+      <polyline points="38,35.5 41,32.5 44,35.5" />
+      <polyline points="38,46.5 41,49.5 44,46.5" />
+      <polyline points="35.5,38 32.5,41 35.5,44" />
+      <polyline points="46.5,38 49.5,41 46.5,44" />
+    </g>
+  </g>
+  <text x="80" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="29" letter-spacing="-0.03em">
+    <tspan fill="#94A3B8" font-weight="500">react-</tspan><tspan fill="#F1F5F9" font-weight="700">draggable</tspan>
+  </text>
+</svg>

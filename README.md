@@ -1,16 +1,28 @@
-# React-Draggable
-
-[![CI](https://github.com/react-grid-layout/react-draggable/actions/workflows/ci.yml/badge.svg)](https://github.com/react-grid-layout/react-draggable/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/npm/v/react-draggable.svg)](https://www.npmjs.com/package/react-draggable)
-[![npm downloads](https://img.shields.io/npm/dt/react-draggable.svg)](https://www.npmjs.com/package/react-draggable)
-[![gzip size](https://img.badgesize.io/https://npmcdn.com/react-draggable/build/web/react-draggable.min.js?compression=gzip)](https://npmcdn.com/react-draggable/build/web/react-draggable.min.js)
-
-A simple component for making elements draggable.
-
-[**[Demo](https://react-grid-layout.github.io/react-draggable/) | [Changelog](CHANGELOG.md)**]
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/react-grid-layout/react-draggable/master/assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/react-grid-layout/react-draggable/master/assets/logo-light.svg" />
+    <img alt="react-draggable" src="https://raw.githubusercontent.com/react-grid-layout/react-draggable/master/assets/logo-light.svg" height="56" />
+  </picture>
+</p>
 
 <p align="center">
-  <img src="https://user-images.githubusercontent.com/6365230/95649276-f3a02480-0b06-11eb-8504-e0614a780ba4.gif" />
+  <a href="https://github.com/react-grid-layout/react-draggable/actions/workflows/ci.yml"><img src="https://github.com/react-grid-layout/react-draggable/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/react-draggable"><img src="https://img.shields.io/npm/v/react-draggable.svg" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/react-draggable"><img src="https://img.shields.io/npm/dt/react-draggable.svg" alt="npm downloads" /></a>
+</p>
+
+<p align="center">
+  A simple component for making elements draggable. Part of the <a href="https://github.com/react-grid-layout/react-grid-layout">react-grid-layout</a> family alongside <a href="https://github.com/react-grid-layout/react-resizable">react-resizable</a>.
+</p>
+
+<p align="center">
+  <a href="https://react-grid-layout.github.io/react-draggable/"><strong>Demo</strong></a> ·
+  <a href="CHANGELOG.md"><strong>Changelog</strong></a>
+</p>
+
+<p align="center">
+  <img alt="react-draggable demo" src="https://user-images.githubusercontent.com/6365230/95649276-f3a02480-0b06-11eb-8504-e0614a780ba4.gif" />
 </p>
 
 ```jsx
@@ -21,6 +33,7 @@ A simple component for making elements draggable.
 
 ## Table of Contents
 
+- [What's new in v5](#whats-new-in-v5)
 - [Installation](#installation)
 - [Compatibility](#compatibility)
 - [Quick Start](#quick-start)
@@ -31,6 +44,18 @@ A simple component for making elements draggable.
 - [Controlled vs. Uncontrolled](#controlled-vs-uncontrolled)
 - [Content Security Policy](#content-security-policy)
 - [Contributing](#contributing)
+
+## What's new in v5
+
+Version 5 cuts `lib/` by 45% (1,544 -> 845 lines), removes every runtime dependency (`clsx` and `prop-types`), and eliminates mid-drag React re-renders. See [CHANGELOG.md](CHANGELOG.md#500-dec-15-2026) for the full list.
+
+| Change | What changed |
+| --- | --- |
+| Zero runtime dependencies | Dropped `clsx` and `prop-types`. TypeScript declarations ship inline; runtime `PropTypes` checks are removed. |
+| Direct-DOM mid-drag paint | `<Draggable>` extends `DraggableCore` directly (2 -> 1 Fiber) and writes `style.transform` directly during drag, committing React state once on stop. Read live coordinates from `onDrag(e, data)` or controlled `position`, not `ref.state` mid-drag. |
+| Modern browsers only | Removed IE8/IE9 and vendor-prefix shims (`attachEvent`, `initMouseEvent`, `document.selection`, `getPrefix`). |
+| Cached string `bounds` insets | Without `onDrag`, CSS padding/margin/border insets and selector targets cache per drag (dimensions stay live). Pass `onDrag` if external code mutates insets mid-drag. |
+| Touch, axis, and typing fixes | Cleans up drags on `touchcancel`, fixes multitouch/nested touch leaks, stops cleanly when `onDrag` returns `false`, avoids jumps after unlocking `axis`, supports cross-window adopted elements, and fixes `React.lazy` types. |
 
 ## Installation
 
@@ -54,11 +79,12 @@ TypeScript types are included.
 
 ## Compatibility
 
-| Version | React Version |
-|---------|---------------|
-| 4.x     | 16.3+         |
-| 3.x     | 15 - 16       |
-| 2.x     | 0.14 - 15     |
+| Version | React Version | Notes |
+|---------|---------------|-------|
+| 5.x     | 16.3+         | Zero runtime dependencies, bundled TypeScript types |
+| 4.x     | 16.3+         | |
+| 3.x     | 15 - 16       | |
+| 2.x     | 0.14 - 15     | |
 
 ## Quick Start
 
