@@ -383,6 +383,16 @@ describe('Draggable', () => {
       return el;
     };
 
+    it('detects a foreign-realm SVG element', () => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      const svg = document.adoptNode(frame.contentDocument.createElementNS('http://www.w3.org/2000/svg', 'g'));
+      expect(svg instanceof window.SVGElement).toBe(false);
+      const draggableRef = React.createRef();
+      render(<Draggable ref={draggableRef} nodeRef={{ current: svg }}><div /></Draggable>);
+      expect(draggableRef.current.state.isElementSVG).toBe(true);
+    });
+
     it('starts a drag from a foreign-realm event target', () => {
       const onStop = vi.fn();
       const { container } = render(<DraggableWrapper onStop={onStop}><div /></DraggableWrapper>);

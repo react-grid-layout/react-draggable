@@ -446,6 +446,83 @@ describe('DraggableCore', () => {
       expect(onStop).toHaveBeenCalledTimes(1);
     });
 
+    it('removes its touchcancel listener when the drag ends', () => {
+      const { container } = render(<DraggableCoreWrapper><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart'));
+      const remove = vi.spyOn(document, 'removeEventListener');
+      document.dispatchEvent(createTouchEvent('touchend'));
+      expect(remove.mock.calls.map(([type]) => type)).toContain('touchcancel');
+      remove.mockRestore();
+    });
+
+    it('ignores another finger lifting while the dragged touch is still down', () => {
+      const onStop = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onStop={onStop}><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const end = createTouchEvent('touchend', { identifier: 1 });
+      end.targetTouches = [{ identifier: 0, clientX: 0, clientY: 0 }];
+      document.dispatchEvent(end);
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it('ignores moves of another finger that leave the dragged touch in targetTouches', () => {
+      const onDrag = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onDrag={onDrag}><div /></DraggableCoreWrapper>);
+      container.firstChild.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      const move = createTouchEvent('touchmove', { identifier: 1, clientX: 50, clientY: 50 });
+      move.targetTouches = [{ identifier: 0, clientX: 30, clientY: 30 }, ...move.targetTouches];
+      document.dispatchEvent(move);
+      expect(onDrag).not.toHaveBeenCalled();
+    });
+
+    it('cleans up the touch drag when a mouse press lands on another draggable', () => {
+      const onDrag = vi.fn();
+      const { container } = render(
+        <div>
+          <DraggableCoreWrapper onDrag={onDrag}><div id="a" /></DraggableCoreWrapper>
+          <DraggableCoreWrapper disabled><div id="b" /></DraggableCoreWrapper>
+        </div>
+      );
+      container.querySelector('#a').dispatchEvent(createTouchEvent('touchstart'));
+      startDrag(container.querySelector('#b'), { x: 0, y: 0 });
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(onDrag).not.toHaveBeenCalled();
+    });
+
+    it('still ends the parent drag when the child stops propagation of the release', () => {
+      const parentStop = vi.fn();
+      const parentDrag = vi.fn();
+      const swallow = (e) => e.stopImmediatePropagation();
+      const { container } = render(
+        <DraggableCoreWrapper onDrag={parentDrag} onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={swallow}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart', { clientX: 10, clientY: 20 }));
+      document.dispatchEvent(createTouchEvent('touchend', { clientX: 10, clientY: 20 }));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(parentDrag).not.toHaveBeenCalled();
+    });
+
+    it('still ends the parent drag when the child stops propagation of a cancel', () => {
+      const parentStop = vi.fn();
+      const swallow = (e) => e.stopImmediatePropagation();
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={swallow}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps a nested touch drag at its last accepted position when the child stops a move', () => {
       const parentStop = vi.fn();
       const { container } = render(
