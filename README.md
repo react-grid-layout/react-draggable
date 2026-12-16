@@ -115,6 +115,29 @@ Draggable items are moved using CSS Transforms. This allows items to be dragged 
 
 If the item you are dragging already has a CSS Transform applied, it will be overwritten by `<Draggable>`. Use an intermediate wrapper (`<Draggable><span>...</span></Draggable>`) in this case.
 
+#### Child requirements
+
+Give `<Draggable>` one child that renders a DOM element. It applies
+`className` and `style` to that child, or `transform` for SVG. A Fragment
+cannot apply those props to its contents. A custom component must forward
+the props and ref to the same DOM node. See [Using nodeRef](#using-noderef).
+
+```jsx
+<Draggable nodeRef={nodeRef}>
+  <div ref={nodeRef}>Drag me</div>
+</Draggable>
+```
+
+This example leaves the styles on the Fragment, so the div does not move.
+
+```jsx
+<Draggable nodeRef={nodeRef}>
+  <>
+    <div ref={nodeRef}>Drag me</div>
+  </>
+</Draggable>
+```
+
 #### Props
 
 ```ts
