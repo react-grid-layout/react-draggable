@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.0.0 (Dec 15, 2026)
+
+Major architectural overhaul cutting `lib/` by 45% (1,544 -> 845 lines), dropping all runtime dependencies, and removing mid-drag React re-renders. ([#846](https://github.com/react-grid-layout/react-draggable/pull/846))
+
+### Breaking Changes
+
+- **Zero runtime dependencies**: Removed `clsx` and `prop-types` (closes [#620](https://github.com/react-grid-layout/react-draggable/issues/620)). TypeScript declarations ship inline; runtime `PropTypes` checks are removed. Added optional `@types/react` peer dependency for pnpm consumers (closes [#743](https://github.com/react-grid-layout/react-draggable/issues/743)).
+- **Modern browsers only**: Removed IE8/IE9 and vendor-prefix shims (`attachEvent`, `initMouseEvent`, `document.selection`, `getPrefix`).
+- **Direct-DOM mid-drag updates**: `<Draggable>` extends `DraggableCore` directly (2 -> 1 Fiber) and writes `style.transform` (or SVG `transform`) directly during a drag, committing React state once on stop. Read live coordinates from `onDrag(e, data)` or controlled `position`, not `ref.state.x`/`y` mid-drag.
+- **Cached string `bounds` insets**: Without `onDrag`, CSS padding/margin/border insets and the bound selector target cache per drag (element dimensions and offsets remain live). Pass `onDrag` if external code mutates CSS insets mid-drag.
+- **Unmounting during `onDrag`**: Throws `<DraggableCore>: Unmounted during event!` cleanly instead of failing inside the removed IE9 fallback.
+
+### Bug Fixes
+
+- **Touch cancellation & nested touch**: Clean up listeners, user-select lock, and dragging state on `touchcancel`; ignore unrelated finger moves/releases in multitouch; preserve parent position when a nested draggable calls `stopImmediatePropagation()` through release; prevent leaked listeners on nested stop or mixed input families (supersedes [#843](https://github.com/react-grid-layout/react-draggable/pull/843), [#844](https://github.com/react-grid-layout/react-draggable/pull/844)).
+- **Cancelled `onDrag`**: Returning `false` from `onDrag` now stops using the triggering event's coordinates and touch identifier instead of synthesizing a `(0, 0)` mouseup (supersedes [#831](https://github.com/react-grid-layout/react-draggable/pull/831)).
+- **Axis unlock**: Reset blocked-axis drag position on stop so unlocking `axis` afterward no longer jumps (supersedes [#845](https://github.com/react-grid-layout/react-draggable/pull/845), addresses [#645](https://github.com/react-grid-layout/react-draggable/issues/645)).
+- **`React.lazy` TypeScript support**: `typeof Draggable` and `typeof DraggableCore` are assignable to `React.ComponentType<any>` under React 18 and 19 types (supersedes [#825](https://github.com/react-grid-layout/react-draggable/pull/825), closes [#822](https://github.com/react-grid-layout/react-draggable/issues/822)).
+- **Cross-window adopted elements**: Use realm-safe `nodeType` and `namespaceURI` fallbacks so elements adopted from another window/iframe still drag and compute bounds (closes [#835](https://github.com/react-grid-layout/react-draggable/issues/835)).
+- **Throwing `onStop`**: Controlled `<Draggable>` restores its controlled position and clears dragging state before rethrowing.
+
 ## 4.7.2 (Sep 16, 2026)
 
 - Fix: ESM consumers under `moduleResolution: node16`/`nodenext` no longer resolve the CommonJS type declaration. The `exports` map carried a single condition-independent `"types"` key, so the `import` entry was typed by `build/cjs/cjs.d.ts` — a CJS declaration, since the package has no `"type": "module"` — which made a default import resolve to the module namespace and `<Draggable>` fail with TS2604/TS2786. Each condition now declares its own `types`, pointing the ESM entry at the `cjs.d.mts` tsup already emits. Regression in 4.6.0; types-only, no runtime change. (closes [#816](https://github.com/react-grid-layout/react-draggable/issues/816))
