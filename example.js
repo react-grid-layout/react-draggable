@@ -3,6 +3,7 @@ const {ReactDraggable: Draggable, React, ReactDOM} = window;
 class App extends React.Component {
   state = {
     activeDrags: 0,
+    dropCount: 0,
     deltaPosition: {
       x: 0, y: 0
     },
@@ -22,26 +23,27 @@ class App extends React.Component {
   };
 
   onStart = () => {
-    this.setState({activeDrags: ++this.state.activeDrags});
+    this.setState((s) => ({activeDrags: s.activeDrags + 1}));
   };
 
   onStop = () => {
-    this.setState({activeDrags: --this.state.activeDrags});
+    this.setState((s) => ({activeDrags: Math.max(0, s.activeDrags - 1)}));
   };
   onDrop = (e) => {
-    this.setState({activeDrags: --this.state.activeDrags});
-    if (e.target.classList.contains("drop-target")) {
-      alert("Dropped!");
-      e.target.classList.remove('hovered');
+    this.setState((s) => ({activeDrags: Math.max(0, s.activeDrags - 1)}));
+    const target = e.target && e.target.closest ? e.target.closest('.drop-target') : null;
+    if (target) {
+      target.classList.remove('hovered');
+      this.setState((s) => ({dropCount: s.dropCount + 1}));
     }
   };
   onDropAreaMouseEnter = (e) => {
     if (this.state.activeDrags) {
-      e.target.classList.add('hovered');
+      e.currentTarget.classList.add('hovered');
     }
   }
   onDropAreaMouseLeave = (e) => {
-    e.target.classList.remove('hovered');
+    e.currentTarget.classList.remove('hovered');
   }
 
   // For controlled component
@@ -132,23 +134,26 @@ class App extends React.Component {
           <div className="box">I can only be moved 100px in any direction.</div>
         </Draggable>
         <Draggable {...dragHandlers}>
-          <div className="box drop-target" onMouseEnter={this.onDropAreaMouseEnter} onMouseLeave={this.onDropAreaMouseLeave}>I can detect drops from the next box.</div>
+          <div className="box drop-target" onMouseEnter={this.onDropAreaMouseEnter} onMouseLeave={this.onDropAreaMouseLeave}>
+            <div>I can detect drops from the next box.</div>
+            {this.state.dropCount > 0 && <div style={{marginTop: '8px', color: 'var(--cyber-yellow)'}}>Dropped! ({this.state.dropCount})</div>}
+          </div>
         </Draggable>
         <Draggable {...dragHandlers} onStop={this.onDrop}>
-          <div className={`box ${this.state.activeDrags ? "no-pointer-events" : ""}`}>I can be dropped onto another box.</div>
+          <div className={`box ${this.state.activeDrags ? "no-pointer-events" : ""}`}>I can be dropped onto the dashed drop target box.</div>
         </Draggable>
         <div className="bounded-container">
           <div className="bounded-inner">
             <Draggable bounds="parent" {...dragHandlers}>
               <div className="box">
-                I can only be moved within my offsetParent.<br /><br />
-                Both parent padding and child margin work properly.
+                <div>I can only be moved within my offsetParent.</div>
+                <div style={{marginTop: '8px'}}>Both parent padding and child margin work properly.</div>
               </div>
             </Draggable>
             <Draggable bounds="parent" {...dragHandlers}>
               <div className="box">
-                I also can only be moved within my offsetParent.<br /><br />
-                Both parent padding and child margin work properly.
+                <div>I also can only be moved within my offsetParent.</div>
+                <div style={{marginTop: '8px'}}>Both parent padding and child margin work properly.</div>
               </div>
             </Draggable>
           </div>
@@ -165,11 +170,13 @@ class App extends React.Component {
         </Draggable>
         <Draggable {...dragHandlers}>
           <RemWrapper>
-            <div className="box rem-position-fix" style={{position: 'absolute', bottom: '6.25rem', right: '18rem'}}>
-              I use <span style={{ fontWeight: 700 }}>rem</span> instead of <span style={{ fontWeight: 700 }}>px</span> for my transforms. I also have absolute positioning.
-
-              <br /><br />
-              I depend on a CSS hack to avoid double absolute positioning.
+            <div className="box rem-position-fix" style={{position: 'absolute', bottom: '6.25rem', right: '18rem', fontSize: '12px'}}>
+              <div>
+                I use <span style={{ fontWeight: 700 }}>rem</span> instead of <span style={{ fontWeight: 700 }}>px</span> for my transforms. I also have absolute positioning.
+              </div>
+              <div style={{marginTop: '8px'}}>
+                I depend on a CSS hack to avoid double absolute positioning.
+              </div>
             </div>
           </RemWrapper>
         </Draggable>
