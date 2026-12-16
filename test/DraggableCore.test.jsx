@@ -446,13 +446,64 @@ describe('DraggableCore', () => {
       expect(onStop).toHaveBeenCalledTimes(1);
     });
 
-    it('removes its touchcancel listener when the drag ends', () => {
-      const { container } = render(<DraggableCoreWrapper><div /></DraggableCoreWrapper>);
+    it('removes its own listeners, with capture, when the drag ends', () => {
+      const coreRef = React.createRef();
+      const { container } = render(<DraggableCoreWrapper coreRef={coreRef}><div /></DraggableCoreWrapper>);
       container.firstChild.dispatchEvent(createTouchEvent('touchstart'));
       const remove = vi.spyOn(document, 'removeEventListener');
       document.dispatchEvent(createTouchEvent('touchend'));
-      expect(remove.mock.calls.map(([type]) => type)).toContain('touchcancel');
+      const capture = { capture: true };
+      expect(remove).toHaveBeenCalledWith('touchcancel', coreRef.current.handleDragStop, capture);
+      expect(remove).toHaveBeenCalledWith('touchend', coreRef.current.handleDragStop, capture);
+      expect(remove).toHaveBeenCalledWith('touchmove', coreRef.current.handleDrag, capture);
       remove.mockRestore();
+    });
+
+    it('does not throw when a child onStop unmounts the whole tree mid-release', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const parentStop = vi.fn();
+      let unmountTree;
+      const view = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper onStop={() => unmountTree()}><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      unmountTree = view.unmount;
+      view.container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchend'));
+      window.removeEventListener('error', onError);
+      expect(errors).toEqual([]);
+      expect(parentStop).not.toHaveBeenCalled();
+    });
+
+    it('runs a vetoing parent onStop once per native release', () => {
+      const parentStop = vi.fn(() => false);
+      const { container } = render(
+        <DraggableCoreWrapper onStop={parentStop}>
+          <div>
+            <DraggableCoreWrapper><span /></DraggableCoreWrapper>
+          </div>
+        </DraggableCoreWrapper>
+      );
+      container.querySelector('span').dispatchEvent(createTouchEvent('touchstart'));
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      expect(parentStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('detaches touch listeners when the same node is then pressed with the mouse', () => {
+      const onDrag = vi.fn();
+      const { container } = render(<DraggableCoreWrapper onDrag={onDrag}><div /></DraggableCoreWrapper>);
+      const node = container.firstChild;
+      node.dispatchEvent(createTouchEvent('touchstart'));
+      startDrag(node, { x: 0, y: 0 });
+      endDrag(node, { x: 0, y: 0 });
+      document.dispatchEvent(createTouchEvent('touchcancel'));
+      document.dispatchEvent(createTouchEvent('touchmove', { clientX: 70, clientY: 70 }));
+      expect(onDrag).not.toHaveBeenCalled();
     });
 
     it('ignores another finger lifting while the dragged touch is still down', () => {

@@ -27,8 +27,9 @@ export const noop = (): void => {};
 // Nested draggables share one touchstart, so its Touch object keys the drag. `last` is the
 // latest touchmove any member saw: a member whose own record lags was cut off by
 // stopImmediatePropagation and must not jump to the release point. A release ends every
-// member, so a child stopping propagation cannot strand its parent.
-type TouchGroup = {last?: Event, stops: Set<EventHandler<MouseTouchEvent>>};
+// member, so a child stopping propagation cannot strand its parent. `released` is the native
+// event already dispatched to the group, so a listener that outlives a vetoed stop cannot repeat it.
+type TouchGroup = {last?: Event, released?: Event, stops: Set<EventHandler<MouseTouchEvent>>};
 const touchGroups = new WeakMap<object, TouchGroup>();
 const groupFor = (touch: object): TouchGroup => {
   let group = touchGroups.get(touch);
@@ -98,6 +99,7 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
+    this._group?.stops.delete(this._stop);
     const node = this.findDOMNode();
     if (!node) return;
     const doc = node.ownerDocument;
@@ -106,7 +108,6 @@ export default class DraggableCore<
     doc.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
-    this._group?.stops.delete(this._stop);
     node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
     if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
   }
@@ -197,6 +198,10 @@ export default class DraggableCore<
 
     if (this.props.enableUserSelectHack) addUserSelectStyles(doc, this.props.nonce);
 
+    const events = e.type === eventsFor.touch.start ? eventsFor.touch : eventsFor.mouse;
+    if (this.dragging && events !== this._events) this._unbind(doc);
+    this._group?.stops.delete(this._stop);
+    this._events = events;
     this.dragging = true;
     this.lastX = x;
     this.lastY = y;
@@ -204,11 +209,17 @@ export default class DraggableCore<
     this._group = typeof touchId === 'number' ? groupFor(pt) : undefined;
     this._group?.stops.add(this._stop);
 
-    const events = this._events = e.type === eventsFor.touch.start ? eventsFor.touch : eventsFor.mouse;
     doc.addEventListener(events.move, this.handleDrag as EventListener, CAPTURE);
     doc.addEventListener(events.stop, this.handleDragStop as EventListener, CAPTURE);
     if (events === eventsFor.touch) doc.addEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
   };
+
+  private _unbind(doc: Document): void {
+    const events = this._events;
+    doc.removeEventListener(events.move, this.handleDrag as EventListener, CAPTURE);
+    doc.removeEventListener(events.stop, this.handleDragStop as EventListener, CAPTURE);
+    if (events === eventsFor.touch) doc.removeEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
+  }
 
   private _step(e: MouseTouchEvent, isStop: boolean): void | false {
     const node = this.findDOMNode();
@@ -248,10 +259,7 @@ export default class DraggableCore<
     if (currentNode) {
       const doc = currentNode.ownerDocument;
       if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
-      const events = this._events;
-      doc.removeEventListener(events.move, this.handleDrag as EventListener, CAPTURE);
-      doc.removeEventListener(events.stop, this.handleDragStop as EventListener, CAPTURE);
-      if (events === eventsFor.touch) doc.removeEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
+      this._unbind(doc);
     }
 
     this.dragging = false;
@@ -279,9 +287,13 @@ export default class DraggableCore<
   };
 
   handleDragStop: EventHandler<MouseTouchEvent> = (e) => {
-    if (!this._group) return this._stop(e);
+    const group = this._group;
+    if (!group) return this._stop(e);
+    if (group.released === e) return;
+    group.released = e;
     let result: void | false = undefined;
-    for (const stop of Array.from(this._group.stops)) {
+    for (const stop of Array.from(group.stops)) {
+      if (!group.stops.has(stop)) continue;
       const r = stop(e);
       if (stop === this._stop) result = r;
     }
