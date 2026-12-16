@@ -47,27 +47,28 @@ Tests are split into two categories:
 - `startDrag(element, {x, y})` / `moveDrag({x, y})` / `endDrag(element, {x, y})` - Step-by-step drag
 - `simulateTouchDrag(element, {from, to})` - Touch event drag
 
-## Architecture
+## Architecture (v5)
+
+Zero runtime dependencies (`clsx` and `prop-types` removed in v5).
 
 ### Component Hierarchy
 
-**DraggableCore** (`lib/DraggableCore.tsx`) - Low-level component that handles raw drag events
-- Maintains minimal internal state (just `dragging`, `lastX`, `lastY`)
-- Manages mouse/touch event binding and cleanup
+**DraggableCore** (`lib/DraggableCore.tsx`) - Base class handling raw mouse/touch drag events
+- Maintains drag state (`dragging`, `lastX`, `lastY`, `touchIdentifier`) on the instance without mid-drag React re-renders
+- Manages mouse/touch event binding and cleanup (including `touchcancel` and multitouch/nested-drag isolation)
 - Provides `onStart`, `onDrag`, `onStop` callbacks with position data
 - Use this when you need full control over positioning
 
-**Draggable** (`lib/Draggable.tsx`) - High-level wrapper around DraggableCore
-- Manages position state, bounds checking, axis constraints
-- Applies CSS transforms or SVG transform attributes
-- Supports controlled (`position` prop) and uncontrolled (`defaultPosition`) modes
-- Adds dragging-related CSS classes
+**Draggable** (`lib/Draggable.tsx`) - Subclass of `DraggableCore` (single Fiber)
+- Extends `DraggableCore` directly, managing bounds checking, axis constraints, and controlled (`position`) / uncontrolled (`defaultPosition`) modes
+- Paints `style.transform` (or SVG `transform`) directly onto the DOM node during drag and commits React state once on stop
+- Applies dragging-related CSS classes (`react-draggable`, `react-draggable-dragging`, `react-draggable-dragged`)
 
 ### Key Utilities
 
-- `lib/utils/domFns.ts` - DOM helpers: event binding, CSS transforms, user-select hacks
-- `lib/utils/positionFns.ts` - Position calculations: bounds checking, grid snapping, delta computations
-- `lib/utils/getPrefix.ts` - Browser prefix detection for CSS transforms
+- `lib/utils/dom.ts` - DOM helpers: event binding, CSS/SVG transforms, offset/bounds geometry, user-select style injection
+- `lib/utils/types.ts` - Shared TypeScript event and coordinate types
+- `lib/cjs.ts` / `lib/umd.ts` - Entry shims preserving CJS/ESM/UMD export shapes
 
 ### Build Outputs
 
