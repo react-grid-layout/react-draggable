@@ -68,10 +68,16 @@ describe('React 18 legacy findDOMNode source traces', () => {
     // Any matching React 18 runs the findDOMNode path; the config checks the pair.
     expect(React.version.split('.')[0]).toBe('18');
     expect(ReactDOM.version).toBe(React.version);
-    const trace = runLegacy(Component, component, name);
-    // Regeneration must still demonstrate a successful legacy drag lifecycle.
-    expect(trace.steps.filter(step => step.kind === 'callback').map(step => step.name))
-      .toEqual(['onMouseDown', 'onStart', 'onDrag', 'onStop']);
-    expectGolden(name, trace);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const trace = runLegacy(Component, component, name);
+      expect(warn).not.toHaveBeenCalled();
+      // Regeneration must still demonstrate a successful legacy drag lifecycle.
+      expect(trace.steps.filter(step => step.kind === 'callback').map(step => step.name))
+        .toEqual(['onMouseDown', 'onStart', 'onDrag', 'onStop']);
+      expectGolden(name, trace);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

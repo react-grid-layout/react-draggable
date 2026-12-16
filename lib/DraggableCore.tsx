@@ -22,6 +22,8 @@ const eventsFor = {
 const TOUCH_CANCEL = 'touchcancel';
 const CAPTURE: AddEventListenerOptions = {capture: true};
 const TOUCH_START_OPTS: AddEventListenerOptions = {passive: false};
+const NODE_REF_REQUIRED = 'react-draggable: React 19 and later require a nodeRef prop attached to the draggable element. See https://github.com/react-grid-layout/react-draggable#using-noderef';
+const legacyReactDOM = ReactDOM as unknown as {findDOMNode?: (instance: React.Component) => HTMLElement | null};
 export const noop = (): void => {};
 
 // Nested draggables share one touchstart, so its Touch object keys the drag. `last` is the
@@ -88,11 +90,17 @@ export default class DraggableCore<
   private _events = eventsFor.mouse;
   private _group?: TouchGroup;
   private _seenMove?: Event;
+  private _warnedAboutNodeRef = false;
 
   protected _applyCoreScale = true;
 
   componentDidMount(): void {
     this.mounted = true;
+    if (!this._warnedAboutNodeRef && this._isMissingNodeRef()) {
+      this._warnedAboutNodeRef = true;
+      // oxlint-disable-next-line no-console
+      console.warn(NODE_REF_REQUIRED);
+    }
     const node = this.findDOMNode();
     if (node) node.addEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
   }
@@ -112,11 +120,13 @@ export default class DraggableCore<
     if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
   }
 
+  private _isMissingNodeRef(): boolean {
+    return !this.props.nodeRef && typeof legacyReactDOM.findDOMNode !== 'function';
+  }
+
   findDOMNode(): HTMLElement | null {
     if (this.props?.nodeRef) return this.props.nodeRef.current;
-    const legacyReactDOM = ReactDOM as unknown as {findDOMNode?: (instance: React.Component) => HTMLElement | null};
     if (typeof legacyReactDOM.findDOMNode === 'function') return legacyReactDOM.findDOMNode(this);
-    log('react-draggable: ReactDOM.findDOMNode is not available in React 19+. Pass a nodeRef prop.');
     return null;
   }
 
@@ -170,6 +180,7 @@ export default class DraggableCore<
 
     const node = this.findDOMNode();
     if (!node || !node.ownerDocument || !node.ownerDocument.body) {
+      if (this._isMissingNodeRef()) throw new Error(NODE_REF_REQUIRED);
       throw new Error('<DraggableCore> not mounted on DragStart!');
     }
     const doc = node.ownerDocument;

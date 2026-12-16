@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
-import { DraggableCore } from '../lib/Draggable';
+import Draggable, { DraggableCore } from '../lib/Draggable';
 import { simulateDrag, startDrag, moveDrag, endDrag, createTouchEvent, createMouseEvent } from './testUtils';
 
 // Helper wrapper component that provides nodeRef (required in React 19)
@@ -367,6 +367,58 @@ describe('DraggableCore', () => {
   });
 
   describe('nodeRef prop', () => {
+    it.each([
+      {name: 'Draggable', Component: Draggable},
+      {name: 'DraggableCore', Component: DraggableCore},
+    ])('warns once per $name instance without nodeRef on React 19', ({Component}) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        render(
+          <React.StrictMode>
+            <Component><div /></Component>
+            <Component><div /></Component>
+          </React.StrictMode>
+        );
+        expect(warn).toHaveBeenCalledTimes(2);
+        for (const [message] of warn.mock.calls) {
+          expect(message).toMatch(/React 19.*nodeRef.*#using-noderef/);
+        }
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('reports a missing nodeRef when a drag starts on React 19', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const coreRef = React.createRef();
+      try {
+        render(<DraggableCore ref={coreRef}><div /></DraggableCore>);
+
+        expect(() => coreRef.current.handleDragStart(new MouseEvent('mousedown')))
+          .toThrow(/React 19.*nodeRef/);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('keeps the existing error for a provided but unattached nodeRef', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const coreRef = React.createRef();
+      try {
+        render(
+          <DraggableCore ref={coreRef} nodeRef={React.createRef()}>
+            <div />
+          </DraggableCore>
+        );
+
+        expect(warn).not.toHaveBeenCalled();
+        expect(() => coreRef.current.handleDragStart(new MouseEvent('mousedown')))
+          .toThrow('<DraggableCore> not mounted on DragStart!');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it('should use nodeRef instead of findDOMNode', () => {
       const onDrag = vi.fn();
 
