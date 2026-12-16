@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { DraggableCore } from '../lib/Draggable';
-import { simulateDrag, startDrag, moveDrag, endDrag, createTouchEvent } from './testUtils';
+import { simulateDrag, startDrag, moveDrag, endDrag, createTouchEvent, createMouseEvent } from './testUtils';
 
 // Helper wrapper component that provides nodeRef (required in React 19)
 function DraggableCoreWrapper({ children, coreRef, ...props }) {
@@ -504,6 +504,14 @@ describe('DraggableCore', () => {
       window.removeEventListener('error', onError);
       expect(errors.map((e) => e.message)).toEqual(['boom']);
       expect(calls).toEqual(['childStop', 'parentStop']);
+    });
+
+    it('returns false from handleDragStop when onStop vetoes', () => {
+      const coreRef = React.createRef();
+      const { container } = render(<DraggableCoreWrapper coreRef={coreRef} onStop={() => false}><div /></DraggableCoreWrapper>);
+      startDrag(container.firstChild, { x: 0, y: 0 });
+      expect(coreRef.current.handleDragStop(createMouseEvent('mouseup'))).toBe(false);
+      expect(coreRef.current.dragging).toBe(true);
     });
 
     it('runs a vetoing parent onStop once per native release', () => {

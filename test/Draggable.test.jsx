@@ -317,6 +317,27 @@ describe('Draggable', () => {
   });
 
   describe('controlled component', () => {
+    it('restores a controlled position after onStop throws', () => {
+      const errors = [];
+      const onError = (e) => { errors.push(e.error); e.preventDefault(); };
+      window.addEventListener('error', onError);
+      const onStop = vi.fn(() => { throw new Error('boom'); });
+      const { container } = render(
+        <DraggableWrapper position={{ x: 0, y: 0 }} onStop={onStop}>
+          <div />
+        </DraggableWrapper>
+      );
+      const node = container.firstChild;
+      act(() => startDrag(node, { x: 30, y: 0 }));
+      act(() => moveDrag({ x: 60, y: 0 }));
+      act(() => endDrag(node, { x: 60, y: 0 }));
+      window.removeEventListener('error', onError);
+      expect(errors.map((e) => e.message)).toEqual(['boom']);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(node.classList.contains('react-draggable-dragging')).toBe(false);
+      expect(node.style.transform).toBe('translate(0px,0px)');
+    });
+
     it('should respect position prop changes', () => {
       function ControlledTest() {
         const [position, setPosition] = useState({ x: 0, y: 0 });

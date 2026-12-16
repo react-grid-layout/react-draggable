@@ -260,7 +260,8 @@ export default class DraggableCore<
       this._endDrag();
       throw error;
     }
-    if (!vetoed) this._endDrag();
+    if (vetoed) return false;
+    this._endDrag();
   }
 
   private _endDrag(): void {

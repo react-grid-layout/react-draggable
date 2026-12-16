@@ -273,11 +273,19 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       const scale = this.props.scale;
       const dx = coreDx / scale;
       const dy = coreDy / scale;
-      if (this.props.onStop(e, {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false) {
-        return false;
+      let vetoed: boolean;
+      try {
+        vetoed = this.props.onStop(e, {node, x: this._x + dx, y: this._y + dy, deltaX: dx, deltaY: dy, lastX: this._x, lastY: this._y}) === false;
+      } catch (error) {
+        this._settle(node);
+        throw error;
       }
+      if (vetoed) return false;
     }
+    this._settle(node);
+  }
 
+  private _settle(node: HTMLElement): void {
     this._clearBoundsCache();
     this._slackX = 0;
     this._slackY = 0;
