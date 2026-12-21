@@ -177,8 +177,7 @@ const shared: Case[] = [
   ...(['onStart', 'onDrag', 'onStop'] as const).map(unmountOn => ({
     name: `mouse-unmount-during-${unmountOn}`, unmountOn, events: mouse()
   })),
-  {name: 'idle-unmount-removes-active-selection-hack',
-    knownBug: 'R5: unmounting an idle sibling removes the active body class and page selection.', events: [
+  {name: 'idle-unmount-preserves-active-selection-hack', events: [
       down(), {type: 'select'}, {type: 'unmount-idle'}, {type: 'flush-frame'},
       move(35, 25), up(35, 25)
     ]},

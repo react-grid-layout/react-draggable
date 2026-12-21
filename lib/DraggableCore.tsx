@@ -88,6 +88,7 @@ export default class DraggableCore<
   mounted = false;
 
   private _events = eventsFor.mouse;
+  private _userSelectDocument?: Document;
   private _group?: TouchGroup;
   private _seenMove?: Event;
   private _warnedAboutNodeRef = false;
@@ -107,6 +108,7 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
+    this._clearUserSelectStyles();
     this._group?.stops.delete(this._stop);
     const node = this.findDOMNode();
     if (!node) return;
@@ -117,7 +119,12 @@ export default class DraggableCore<
     doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
     node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
-    if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
+  }
+
+  private _clearUserSelectStyles(): void {
+    if (!this._userSelectDocument) return;
+    scheduleRemoveUserSelectStyles(this._userSelectDocument);
+    this._userSelectDocument = undefined;
   }
 
   private _isMissingNodeRef(): boolean {
@@ -207,7 +214,10 @@ export default class DraggableCore<
       return;
     }
 
-    if (this.props.enableUserSelectHack) addUserSelectStyles(doc, this.props.nonce);
+    if (this.props.enableUserSelectHack) {
+      addUserSelectStyles(doc, this.props.nonce);
+      this._userSelectDocument = doc;
+    }
 
     const events = e.type === eventsFor.touch.start ? eventsFor.touch : eventsFor.mouse;
     if (this.dragging && events !== this._events) this._unbind(doc);
@@ -276,12 +286,9 @@ export default class DraggableCore<
   }
 
   private _endDrag(): void {
+    this._clearUserSelectStyles();
     const currentNode = this.findDOMNode();
-    if (currentNode) {
-      const doc = currentNode.ownerDocument;
-      if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
-      this._unbind(doc);
-    }
+    if (currentNode) this._unbind(currentNode.ownerDocument);
 
     this.dragging = false;
     this._group?.stops.delete(this._stop);

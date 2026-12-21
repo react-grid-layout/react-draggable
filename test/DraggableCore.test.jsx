@@ -801,6 +801,39 @@ describe('DraggableCore', () => {
       expect(selection()).toEqual(['text', 'all']);
     });
 
+    describe.each(['release', 'unmount'])('selection cleanup on %s', (finish) => {
+      const selectionClass = 'react-draggable-transparent-selection';
+      const draggable = enabled => (
+        <DraggableCoreWrapper enableUserSelectHack={enabled}>
+          <div />
+        </DraggableCoreWrapper>
+      );
+
+      afterEach(() => document.body.classList.remove(selectionClass));
+
+      it('restores selection if the prop is disabled mid-drag', () => {
+        const { container, rerender, unmount } = render(draggable(true));
+        startDrag(container.firstChild, { x: 0, y: 0 });
+        rerender(draggable(false));
+        expect(document.body.classList.contains(selectionClass)).toBe(true);
+
+        if (finish === 'unmount') unmount();
+        else endDrag(container.firstChild, { x: 0, y: 0 });
+        expect(document.body.classList.contains(selectionClass)).toBe(false);
+      });
+
+      it('preserves the class from another drag if the prop is enabled mid-drag', () => {
+        document.body.classList.add(selectionClass);
+        const { container, rerender, unmount } = render(draggable(false));
+        startDrag(container.firstChild, { x: 0, y: 0 });
+        rerender(draggable(true));
+
+        if (finish === 'unmount') unmount();
+        else endDrag(container.firstChild, { x: 0, y: 0 });
+        expect(document.body.classList.contains(selectionClass)).toBe(true);
+      });
+    });
+
     it('should not add class when enableUserSelectHack is false', () => {
       const { container } = render(
         <DraggableCoreWrapper enableUserSelectHack={false}>
