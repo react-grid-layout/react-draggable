@@ -247,6 +247,9 @@ describe('Browser Tests', () => {
       ['positioned parent', 2, 120, 80],
       ['disabled bounds', 1, 140, 100],
       ['sibling offsetParent', 1, 140, 100],
+      ['absolute sibling offsetParent', 1, 140, 100],
+      ['nested sibling offsetParent', 1, 140, 100],
+      ['scroll before release', 1, 140, 100],
       ['replacement absolute child', 1, 40, 40],
     ])('keeps drag coordinates consistent with %s', async (scenario, scale, dx, dy) => {
       await page.waitForFunction(() => window.Draggable);
@@ -255,6 +258,7 @@ describe('Browser Tests', () => {
         const h = React.createElement;
         const root = ReactDOM.createRoot(document.getElementById('root'));
         const ref = React.createRef();
+        const useSibling = scenario.endsWith('sibling offsetParent');
         const render = changed => {
           const replace = changed && scenario === 'replacement absolute child';
           ReactDOM.flushSync(() => root.render(
@@ -266,17 +270,23 @@ describe('Browser Tests', () => {
                 h(Draggable, {
                   nodeRef: ref, scale,
                   bounds: changed && scenario === 'disabled bounds' ? false : 'parent',
-                  offsetParent: scenario === 'sibling offsetParent' ? document.getElementById('sibling') : undefined
+                  offsetParent: useSibling ? document.getElementById('sibling') : undefined,
+                  onStop: (_, data) => { window.stopPosition = [data.x, data.y]; }
                 }, h(replace ? 'section' : 'div', { id: 'child', ref, style: {
                   position: replace ? 'absolute' : 'static', width: 120, height: 90
                 } })),
-                h('div', { id: 'sibling', style: { width: 800, height: 700 } })
+                h('div', { style: { position: scenario === 'nested sibling offsetParent' ? 'absolute' : 'static' } },
+                  h('div', { id: 'sibling', style: {
+                    position: scenario === 'absolute sibling offsetParent' ? 'absolute' : 'static'
+                  } })
+                ),
+                h('div', { style: { width: 800, height: 700 } })
               )
             )
           ));
         };
         render(false);
-        if (scenario === 'sibling offsetParent') render(false);
+        if (useSibling) render(false);
         window.changeLayout = () => render(true);
       }, { scenario, scale });
       const { x, y } = await (await page.waitForSelector('#child')).boundingBox();
@@ -288,12 +298,16 @@ describe('Browser Tests', () => {
       await page.evaluate(() => window.changeLayout());
       if (scenario === 'replacement absolute child') await scroll();
       await page.mouse.move(x + 50, y + 50);
+      if (scenario === 'scroll before release') {
+        await page.$eval('#parent', el => el.scrollBy(100, 60));
+      }
       await page.mouse.up();
       const translation = await page.$eval('#child', el => {
         const matrix = new DOMMatrix(getComputedStyle(el).transform);
         return [matrix.m41, matrix.m42];
       });
       expect(translation).toEqual([dx, dy]);
+      expect(await page.evaluate(() => window.stopPosition)).toEqual(translation);
     }, 30000);
 
     it('should clip dragging to bounds object', async () => {

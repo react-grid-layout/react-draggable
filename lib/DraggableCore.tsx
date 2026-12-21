@@ -130,7 +130,7 @@ export default class DraggableCore<
     return null;
   }
 
-  protected _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+  protected _readPoint(_isStop: boolean, pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
     const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
     const scale = this._applyCoreScale ? this.props.scale : 1;
@@ -200,7 +200,7 @@ export default class DraggableCore<
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
-    const [x, y] = this._readPoint(pt, node);
+    const [x, y] = this._readPoint(false, pt, node);
     const isStart = !isNum(this.lastX);
     log('DraggableCore: handleDragStart: %j', {x, y});
     if (this._emitStart(e, node, x, y, isStart ? 0 : x - this.lastX, isStart ? 0 : y - this.lastY) === false || !this.mounted) {
@@ -241,7 +241,7 @@ export default class DraggableCore<
     if (!pt) return;
 
     const cutOff = isStop && this._group && this._group.last !== this._seenMove;
-    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(pt, node);
+    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(isStop, pt, node);
     let dx = x - this.lastX;
     let dy = y - this.lastY;
 

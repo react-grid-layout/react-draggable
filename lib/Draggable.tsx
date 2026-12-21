@@ -37,6 +37,18 @@ export type DraggableProps = DraggableCoreProps & DraggableDefaultProps & {
 
 const normTransform = (s: string): string => s.replace(/\s+/g, '');
 
+// Core subtracts the reference's client rect. A descendant can still be
+// anchored outside the scroller, either directly or through a wrapper.
+function referenceScrollsWithParent(reference: HTMLElement | undefined, parent: HTMLElement): boolean {
+  if (!reference || reference === parent || !parent.contains(reference)) return false;
+  const win = parent.ownerDocument.defaultView!;
+  for (let el: HTMLElement | null = reference; el && el !== parent; el = el.parentElement) {
+    const {position} = win.getComputedStyle(el);
+    if ((position === 'absolute' || position === 'fixed') && !parent.contains(el.offsetParent)) return false;
+  }
+  return true;
+}
+
 class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   declare props: DraggableProps;
 
@@ -171,8 +183,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     left: number, top: number, x: number, y: number,
   } | null = null;
 
-  protected override _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
-    const point = super._readPoint(pt, node);
+  protected override _readPoint(isStop: boolean, pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+    const point = super._readPoint(isStop, pt, node);
     const parent = node.parentElement;
     const prev = this.dragging && this._parentScroll?.parent === parent ? this._parentScroll : null;
     const {bounds, offsetParent} = this.props;
@@ -192,6 +204,13 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       point[0] -= scrollLeft;
       point[1] -= scrollTop;
     }
+    // Release does not render a new transform. Preserve the last move's
+    // correction and leave any real pointer delta intact, even if onStop vetoes.
+    if (isStop && prev) {
+      point[0] += prev.x;
+      point[1] += prev.y;
+      return point;
+    }
     const scroll = prev ?? {
       parent, node, style: node.ownerDocument.defaultView!.getComputedStyle(node),
       left: 0, top: 0, x: 0, y: 0,
@@ -205,7 +224,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     const left = movesWithParent ? scrollLeft : 0;
     const top = movesWithParent ? scrollTop : 0;
     // Only scale new scroll deltas. A zoom change must not rescale earlier movement.
-    if (prev && !(offsetParent && offsetParent !== parent && parent.contains(offsetParent))) {
+    if (prev && (left !== scroll.left || top !== scroll.top) && !referenceScrollsWithParent(offsetParent, parent)) {
       scroll.x += (left - scroll.left) * this.props.scale;
       scroll.y += (top - scroll.top) * this.props.scale;
     }
