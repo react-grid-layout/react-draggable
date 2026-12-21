@@ -167,36 +167,45 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   }
 
   private _parentScroll: {
-    parent: HTMLElement, style: CSSStyleDeclaration,
+    parent: HTMLElement, node: HTMLElement, style: CSSStyleDeclaration,
     left: number, top: number, x: number, y: number,
   } | null = null;
 
   protected override _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
     const point = super._readPoint(pt, node);
     const parent = node.parentElement;
-    const op = this.props.bounds === 'parent' ? node.offsetParent : null;
-    if (!parent || op == null || op === parent || op !== parent.offsetParent) {
+    const prev = this.dragging && this._parentScroll?.parent === parent ? this._parentScroll : null;
+    const {bounds, offsetParent} = this.props;
+    const op = bounds === 'parent' || prev ? node.offsetParent : null;
+    // Keep an active drag in the same scroll coordinates if bounds are disabled
+    // or the parent becomes positioned. New drags still require a shared origin.
+    if (!parent || !prev && (op == null || op === parent || op !== parent.offsetParent)) {
       this._parentScroll = null;
       return point;
     }
 
     const {scrollLeft, scrollTop} = parent;
-    // Core already included this scroll in pointer units for an explicit parent.
-    // Replace it with the same scale-aware adjustment used for an outer ancestor.
-    if (this.props.offsetParent === parent) {
+    // Core includes the parent's scroll directly, or indirectly through a
+    // descendant reference's moving client rect. Count it only once.
+    const reference = offsetParent || op;
+    if (reference === parent) {
       point[0] -= scrollLeft;
       point[1] -= scrollTop;
     }
-    const prev = this._parentScroll;
-    const scroll = !this.dragging || prev?.parent !== parent
-      ? {parent, style: node.ownerDocument.defaultView!.getComputedStyle(node), left: 0, top: 0, x: 0, y: 0}
-      : prev;
+    const scroll = prev ?? {
+      parent, node, style: node.ownerDocument.defaultView!.getComputedStyle(node),
+      left: 0, top: 0, x: 0, y: 0,
+    };
+    if (scroll.node !== node) {
+      scroll.node = node;
+      scroll.style = node.ownerDocument.defaultView!.getComputedStyle(node);
+    }
     const {position} = scroll.style;
     const movesWithParent = position !== 'absolute' && position !== 'fixed';
     const left = movesWithParent ? scrollLeft : 0;
     const top = movesWithParent ? scrollTop : 0;
     // Only scale new scroll deltas. A zoom change must not rescale earlier movement.
-    if (scroll === prev) {
+    if (prev && !(offsetParent && offsetParent !== parent && parent.contains(offsetParent))) {
       scroll.x += (left - scroll.left) * this.props.scale;
       scroll.y += (top - scroll.top) * this.props.scale;
     }
@@ -210,11 +219,12 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
 
   private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
     if (typeof bounds !== 'string') return bounds;
+    const scroll = bounds === 'parent' ? this._parentScroll : null;
     // When user supplies onDrag, layout/CSS/DOM can change inside the callback,
     // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
     if (this.props.onDrag !== noop) {
       const bn = resolveBoundNode(node, bounds);
-      return computeBounds(node, bn, readBoxInsets(node, bn), this._parentScroll);
+      return computeBounds(node, bn, readBoxInsets(node, bn), scroll);
     }
     if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
       const bn = resolveBoundNode(node, bounds);
@@ -222,7 +232,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._insetsCache = readBoxInsets(node, bn);
       this._boundsKey = bounds;
     }
-    return computeBounds(node, this._boundNodeCache, this._insetsCache, this._parentScroll);
+    return computeBounds(node, this._boundNodeCache, this._insetsCache, scroll);
   }
 
   protected override _emitStart(
