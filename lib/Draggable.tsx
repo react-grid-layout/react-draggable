@@ -166,13 +166,30 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._directRaw = dragging ? val : null;
   }
 
+  private _sharesOffsetParent(node: HTMLElement, parent: HTMLElement): boolean {
+    if (this.props.bounds !== 'parent') return false;
+    const op = node.offsetParent;
+    return op != null && op !== parent && op === parent.offsetParent;
+  }
+
+  protected override _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+    const point = super._readPoint(pt, node);
+    const parent = node.parentElement;
+    if (!this.props.offsetParent && parent && this._sharesOffsetParent(node, parent)) {
+      // Core tracks the outer ancestor. Include the inner scroll before _emitDrag divides by scale.
+      point[0] += parent.scrollLeft * this.props.scale;
+      point[1] += parent.scrollTop * this.props.scale;
+    }
+    return point;
+  }
+
   private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
     if (typeof bounds !== 'string') return bounds;
     // When user supplies onDrag, layout/CSS/DOM can change inside the callback,
     // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
     if (this.props.onDrag !== noop) {
       const bn = resolveBoundNode(node, bounds);
-      return computeBounds(node, bn, readBoxInsets(node, bn));
+      return computeBounds(node, bn, readBoxInsets(node, bn), this._sharesOffsetParent(node, bn));
     }
     if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
       const bn = resolveBoundNode(node, bounds);
@@ -180,7 +197,8 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._insetsCache = readBoxInsets(node, bn);
       this._boundsKey = bounds;
     }
-    return computeBounds(node, this._boundNodeCache, this._insetsCache);
+    const bn = this._boundNodeCache;
+    return computeBounds(node, bn, this._insetsCache, this._sharesOffsetParent(node, bn));
   }
 
   protected override _emitStart(

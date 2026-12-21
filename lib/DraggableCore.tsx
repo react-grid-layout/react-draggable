@@ -130,7 +130,7 @@ export default class DraggableCore<
     return null;
   }
 
-  private _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+  protected _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
     const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
     const scale = this._applyCoreScale ? this.props.scale : 1;

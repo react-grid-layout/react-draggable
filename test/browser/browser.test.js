@@ -176,6 +176,46 @@ describe('Browser Tests', () => {
   });
 
   describe('Bounds', () => {
+    it('tracks the pointer and all four edges inside a static parent', async () => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const h = React.createElement;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          h('div', { style: { position: 'relative', padding: '30px 0 0 50px' } },
+            // Suppress native autoscroll so only the scripted scroll moves the viewport.
+            h('div', { id: 'parent', onMouseDown: e => e.preventDefault(), style: {
+              overflow: 'auto', width: 150, height: 100, padding: 10, border: '3px solid'
+            } },
+              h(Draggable, { nodeRef: ref, bounds: 'parent' },
+                h('div', { id: 'child', ref, style: { width: 100, height: 40 } })),
+              h('div', { style: { width: 500, height: 400 } })
+            )
+          )
+        );
+      });
+      const child = await page.waitForSelector('#child');
+      const { x, y } = await child.boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      await page.mouse.move(x + 25, y + 25);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 15, y: y + 15 });
+
+      const [width, height] = await page.$eval('#parent', el => {
+        el.scrollTo(300, 200);
+        return [el.clientWidth, el.clientHeight];
+      });
+      await page.mouse.move(x + 30, y + 30);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 20, y: y + 20 });
+      await page.mouse.move(x + 95, y + 85);
+      expect(await child.boundingBox()).toMatchObject({ x: x + width - 120, y: y + height - 60 });
+      await page.mouse.move(x, y);
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+      await page.mouse.up();
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+    }, 30000);
+
     it('should clip dragging to bounds object', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

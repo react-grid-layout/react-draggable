@@ -228,6 +228,36 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 40, y: 15 })); });
     });
 
+    it.each([
+      { scale: 2, explicit: false },
+      { scale: 1, explicit: true },
+    ])('counts static parent scroll once with scale=$scale, explicit offsetParent=$explicit', ({ scale, explicit }) => {
+      const onDrag = vi.fn();
+      const parent = document.createElement('div');
+      parent.style.padding = '10px';
+      document.body.appendChild(parent);
+      const { getByTestId } = render(
+        <WrapDraggable bounds="parent" offsetParent={explicit ? parent : undefined} scale={scale} onDrag={onDrag}>
+          <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
+        </WrapDraggable>,
+        { container: parent }
+      );
+      const child = getByTestId('child');
+      for (const el of [parent, child]) {
+        Object.defineProperty(el, 'offsetParent', { value: parent.parentElement });
+      }
+      const box = { clientWidth: 170, clientHeight: 120, offsetLeft: 50, offsetTop: 30 };
+      stubBox(parent, { ...box, scrollLeft: 5, scrollTop: 10 });
+      stubBox(child, { offsetLeft: 60, offsetTop: 40, clientWidth: 100, clientHeight: 40 });
+
+      const move = { x: 20 * scale, y: 20 * scale };
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      stubBox(parent, { ...box, scrollLeft: 305, scrollTop: 210 });
+      act(() => { document.dispatchEvent(mouse('mousemove', move)); });
+      expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 320, y: 220 });
+      act(() => { document.dispatchEvent(mouse('mouseup', move)); });
+    });
+
     it('computes exact parent bounds with padding, border, margin, and offset', () => {
       const onDrag = vi.fn();
       const { getByTestId } = render(
