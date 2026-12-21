@@ -216,6 +216,33 @@ describe('Browser Tests', () => {
       expect(await child.boundingBox()).toMatchObject({ x, y });
     }, 30000);
 
+    it.each(['absolute', 'fixed'])('ignores static parent scroll for a %s child', async position => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(position => {
+        const { React, ReactDOM, Draggable } = window;
+        const h = React.createElement;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          h('div', { style: { position: 'relative', transform: 'translateZ(0)', padding: 30 } },
+            h('div', { id: 'parent', style: { overflow: 'auto', width: 250, height: 160 } },
+              h(Draggable, { nodeRef: ref, bounds: 'parent' },
+                h('div', { id: 'child', ref, style: { position, width: 100, height: 40 } })),
+              h('div', { style: { width: 600, height: 400 } })
+            )
+          )
+        );
+      }, position);
+      const child = await page.waitForSelector('#child');
+      const { x, y } = await child.boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      await page.$eval('#parent', el => el.scrollTo(100, 60));
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+      await page.mouse.move(x + 30, y + 30);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 20, y: y + 20 });
+      await page.mouse.up();
+    }, 30000);
+
     it('should clip dragging to bounds object', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

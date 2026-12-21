@@ -166,20 +166,45 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._directRaw = dragging ? val : null;
   }
 
-  private _sharesOffsetParent(node: HTMLElement, parent: HTMLElement): boolean {
-    if (this.props.bounds !== 'parent') return false;
-    const op = node.offsetParent;
-    return op != null && op !== parent && op === parent.offsetParent;
-  }
+  private _parentScroll: {
+    parent: HTMLElement, style: CSSStyleDeclaration,
+    left: number, top: number, x: number, y: number,
+  } | null = null;
 
   protected override _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
     const point = super._readPoint(pt, node);
     const parent = node.parentElement;
-    if (!this.props.offsetParent && parent && this._sharesOffsetParent(node, parent)) {
-      // Core tracks the outer ancestor. Include the inner scroll before _emitDrag divides by scale.
-      point[0] += parent.scrollLeft * this.props.scale;
-      point[1] += parent.scrollTop * this.props.scale;
+    const op = this.props.bounds === 'parent' ? node.offsetParent : null;
+    if (!parent || op == null || op === parent || op !== parent.offsetParent) {
+      this._parentScroll = null;
+      return point;
     }
+
+    const {scrollLeft, scrollTop} = parent;
+    // Core already included this scroll in pointer units for an explicit parent.
+    // Replace it with the same scale-aware adjustment used for an outer ancestor.
+    if (this.props.offsetParent === parent) {
+      point[0] -= scrollLeft;
+      point[1] -= scrollTop;
+    }
+    const prev = this._parentScroll;
+    const scroll = !this.dragging || prev?.parent !== parent
+      ? {parent, style: node.ownerDocument.defaultView!.getComputedStyle(node), left: 0, top: 0, x: 0, y: 0}
+      : prev;
+    const {position} = scroll.style;
+    const movesWithParent = position !== 'absolute' && position !== 'fixed';
+    const left = movesWithParent ? scrollLeft : 0;
+    const top = movesWithParent ? scrollTop : 0;
+    // Only scale new scroll deltas. A zoom change must not rescale earlier movement.
+    if (scroll === prev) {
+      scroll.x += (left - scroll.left) * this.props.scale;
+      scroll.y += (top - scroll.top) * this.props.scale;
+    }
+    scroll.left = left;
+    scroll.top = top;
+    this._parentScroll = scroll;
+    point[0] += scroll.x;
+    point[1] += scroll.y;
     return point;
   }
 
@@ -189,7 +214,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
     if (this.props.onDrag !== noop) {
       const bn = resolveBoundNode(node, bounds);
-      return computeBounds(node, bn, readBoxInsets(node, bn), this._sharesOffsetParent(node, bn));
+      return computeBounds(node, bn, readBoxInsets(node, bn), this._parentScroll);
     }
     if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
       const bn = resolveBoundNode(node, bounds);
@@ -197,8 +222,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._insetsCache = readBoxInsets(node, bn);
       this._boundsKey = bounds;
     }
-    const bn = this._boundNodeCache;
-    return computeBounds(node, bn, this._insetsCache, this._sharesOffsetParent(node, bn));
+    return computeBounds(node, this._boundNodeCache, this._insetsCache, this._parentScroll);
   }
 
   protected override _emitStart(
@@ -304,6 +328,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   }
 
   private _settle(node: HTMLElement): void {
+    this._parentScroll = null;
     this._clearBoundsCache();
     this._slackX = 0;
     this._slackY = 0;

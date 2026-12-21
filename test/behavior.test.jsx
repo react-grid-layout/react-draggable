@@ -229,19 +229,22 @@ describe('Public behavioral contract tests', () => {
     });
 
     it.each([
-      { scale: 2, explicit: false },
-      { scale: 1, explicit: true },
-    ])('counts static parent scroll once with scale=$scale, explicit offsetParent=$explicit', ({ scale, explicit }) => {
+      { scale: 2, explicit: 'none' },
+      { scale: 1, explicit: 'parent' },
+      { scale: 2, explicit: 'parent' },
+      { scale: 1, explicit: 'outer' },
+    ])('counts static parent scroll once with scale=$scale, offsetParent=$explicit', ({ scale, explicit }) => {
       const onDrag = vi.fn();
       const parent = document.createElement('div');
       parent.style.padding = '10px';
       document.body.appendChild(parent);
-      const { getByTestId } = render(
-        <WrapDraggable bounds="parent" offsetParent={explicit ? parent : undefined} scale={scale} onDrag={onDrag}>
+      const offsetParent = { parent, outer: document.body }[explicit];
+      const draggable = zoom => (
+        <WrapDraggable bounds="parent" offsetParent={offsetParent} scale={zoom} onDrag={onDrag}>
           <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
-        </WrapDraggable>,
-        { container: parent }
+        </WrapDraggable>
       );
+      const { getByTestId, rerender } = render(draggable(scale), { container: parent });
       const child = getByTestId('child');
       for (const el of [parent, child]) {
         Object.defineProperty(el, 'offsetParent', { value: parent.parentElement });
@@ -255,7 +258,13 @@ describe('Public behavioral contract tests', () => {
       stubBox(parent, { ...box, scrollLeft: 305, scrollTop: 210 });
       act(() => { document.dispatchEvent(mouse('mousemove', move)); });
       expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 320, y: 220 });
-      act(() => { document.dispatchEvent(mouse('mouseup', move)); });
+
+      // Changing scale must not rescale the scroll that was already applied.
+      rerender(draggable(2 * scale));
+      const next = { x: move.x + 20 * scale, y: move.y + 20 * scale };
+      act(() => { document.dispatchEvent(mouse('mousemove', next)); });
+      expect(onDrag.mock.calls[1][1]).toMatchObject({ x: 330, y: 230, deltaX: 10, deltaY: 10 });
+      act(() => { document.dispatchEvent(mouse('mouseup', next)); });
     });
 
     it('computes exact parent bounds with padding, border, margin, and offset', () => {

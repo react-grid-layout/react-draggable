@@ -82,11 +82,13 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
   };
 }
 
-export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets, shared: boolean): Bounds {
+export function computeBounds(
+  node: HTMLElement, boundNode: HTMLElement, i: BoxInsets, shared: {left: number, top: number} | null
+): Bounds {
   // With a shared offset parent, both layout offsets start at the outer ancestor.
   // Translate the parent's visible padding box into that coordinate system.
-  const x = (shared ? boundNode.offsetLeft + boundNode.clientLeft + boundNode.scrollLeft : 0) - node.offsetLeft;
-  const y = (shared ? boundNode.offsetTop + boundNode.clientTop + boundNode.scrollTop : 0) - node.offsetTop;
+  const x = (shared ? boundNode.offsetLeft + boundNode.clientLeft + shared.left : 0) - node.offsetLeft;
+  const y = (shared ? boundNode.offsetTop + boundNode.clientTop + shared.top : 0) - node.offsetTop;
   return {
     left: x + i.pl + i.ml,
     top: y + i.pt + i.mt,
