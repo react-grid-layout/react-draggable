@@ -725,6 +725,44 @@ describe('Browser Tests', () => {
   });
 
   describe('Scroll handling', () => {
+    it('reaches the far edges of a parent scrolled during a drag (#639)', async () => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          React.createElement('div', {
+            id: 'parent',
+            style: { position: 'relative', overflow: 'auto', width: 170, height: 120 }
+          },
+            React.createElement(Draggable, { bounds: 'parent', nodeRef: ref },
+              React.createElement('div', {
+                id: 'child', ref, style: { position: 'absolute', width: 100, height: 40 }
+              }, React.createElement('div', { style: { width: 130, height: 20 } }))
+            ),
+            React.createElement('div', { style: { width: 470, height: 320 } })
+          )
+        );
+      });
+
+      const child = await page.waitForSelector('#child');
+      const { x, y } = await child.boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      await page.$eval('#parent', el => el.scrollTo(el.scrollWidth, el.scrollHeight));
+      await page.mouse.move(x + 140, y + 100);
+      const transform = () => child.evaluate(el => el.style.transform);
+      expect(await transform()).toBe('translate(370px, 280px)');
+
+      // The wider descendant now extends the scroll area. Moving farther must not move the bounds.
+      await page.mouse.move(x + 190, y + 150);
+      expect(await transform()).toBe('translate(370px, 280px)');
+      await page.$eval('#parent', el => el.scrollTo(0, 0));
+      await page.mouse.move(x, y);
+      await page.mouse.up();
+      expect(await transform()).toBe('translate(0px, 0px)');
+    });
+
     it('should handle dragging in scrollable containers', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

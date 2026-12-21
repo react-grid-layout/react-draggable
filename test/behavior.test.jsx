@@ -268,6 +268,32 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mouseup', { x: -500, y: -500 })); });
     });
 
+    it.each([
+      [300, 0, 0, 370, 80],
+      [0, 200, 0, 70, 280],
+      [-300, 0, 70, -300, 80], // RTL scroll origin
+    ])('clips to the visible parent after scrolling to (%i, %i)', (scrollLeft, scrollTop, offsetLeft, right, bottom) => {
+      const onDrag = vi.fn();
+      const { getByTestId } = render(
+        <div data-testid="parent" style={{ overflow: 'auto', padding: 0 }}>
+          <WrapDraggable bounds="parent" onDrag={onDrag}>
+            <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
+          </WrapDraggable>
+        </div>
+      );
+      const parent = getByTestId('parent');
+      const child = getByTestId('child');
+      stubBox(parent, { clientWidth: 170, clientHeight: 120, scrollLeft, scrollTop });
+      stubBox(child, { clientWidth: 100, clientHeight: 40, offsetLeft });
+
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 600, y: 500 })); });
+      expect(onDrag.mock.calls.at(-1)[1]).toMatchObject({ x: right, y: bottom });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: -600, y: -500 })); });
+      expect(onDrag.mock.calls.at(-1)[1]).toMatchObject({ x: scrollLeft - offsetLeft, y: scrollTop });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: -600, y: -500 })); });
+    });
+
     it('tracks live parent growth, child shrink, and selector prop changes mid-drag', () => {
       let setSelector;
       function Harness() {

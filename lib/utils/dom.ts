@@ -83,11 +83,16 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
 }
 
 export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets): Bounds {
+  // Express the visible parent box in the same coordinates as the dragged node.
+  // scrollWidth/Height can grow as transformed descendants move past the edge.
+  const isParent = boundNode === node.parentElement;
+  const x = (isParent ? boundNode.scrollLeft : 0) - node.offsetLeft;
+  const y = (isParent ? boundNode.scrollTop : 0) - node.offsetTop;
   return {
-    left: -node.offsetLeft + i.pl + i.ml,
-    top: -node.offsetTop + i.pt + i.mt,
-    right: boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - node.offsetLeft - i.mr,
-    bottom: boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - node.offsetTop - i.mb,
+    left: x + i.pl + i.ml,
+    top: y + i.pt + i.mt,
+    right: x + boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - i.mr,
+    bottom: y + boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - i.mb,
   };
 }
 
