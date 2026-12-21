@@ -764,6 +764,20 @@ describe('DraggableCore', () => {
       expect(document.body.classList.contains('react-draggable-transparent-selection')).toBe(false);
     });
 
+    it('disables text selection outside the draggable only during a drag', () => {
+      const { container } = render(
+        <DraggableCoreWrapper>
+          <div />
+        </DraggableCoreWrapper>
+      );
+      const before = getComputedStyle(document.body).userSelect;
+      startDrag(container.firstChild, { x: 0, y: 0 });
+      expect(getComputedStyle(document.body).userSelect).toBe('none');
+
+      endDrag(container.firstChild, { x: 0, y: 0 });
+      expect(getComputedStyle(document.body).userSelect).toBe(before);
+    });
+
     it('should not add class when enableUserSelectHack is false', () => {
       const { container } = render(
         <DraggableCoreWrapper enableUserSelectHack={false}>
