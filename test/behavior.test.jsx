@@ -228,6 +228,51 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 40, y: 15 })); });
     });
 
+    it.each([
+      { scale: 2, explicit: 'none' },
+      { scale: 1, explicit: 'parent' },
+      { scale: 2, explicit: 'parent' },
+      { scale: 1, explicit: 'outer' },
+    ])('counts static parent scroll once with scale=$scale, offsetParent=$explicit', ({ scale, explicit }) => {
+      const onDrag = vi.fn();
+      const onStop = vi.fn();
+      const parent = document.createElement('div');
+      parent.style.padding = '10px';
+      document.body.appendChild(parent);
+      const offsetParent = { parent, outer: document.body }[explicit];
+      const draggable = zoom => (
+        <WrapDraggable bounds="parent" offsetParent={offsetParent} scale={zoom} onDrag={onDrag} onStop={onStop}>
+          <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
+        </WrapDraggable>
+      );
+      const { getByTestId, rerender } = render(draggable(scale), { container: parent });
+      const child = getByTestId('child');
+      for (const el of [parent, child]) {
+        Object.defineProperty(el, 'offsetParent', { value: parent.parentElement });
+      }
+      const box = { clientWidth: 170, clientHeight: 120, offsetLeft: 50, offsetTop: 30 };
+      stubBox(parent, { ...box, scrollLeft: 5, scrollTop: 10 });
+      stubBox(child, { offsetLeft: 60, offsetTop: 40, clientWidth: 100, clientHeight: 40 });
+
+      const move = { x: 20 * scale, y: 20 * scale };
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      stubBox(parent, { ...box, scrollLeft: 305, scrollTop: 210 });
+      act(() => { document.dispatchEvent(mouse('mousemove', move)); });
+      expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 320, y: 220 });
+
+      // Changing scale must not rescale the scroll that was already applied.
+      rerender(draggable(2 * scale));
+      const next = { x: move.x + 20 * scale, y: move.y + 20 * scale };
+      act(() => { document.dispatchEvent(mouse('mousemove', next)); });
+      expect(onDrag.mock.calls[1][1]).toMatchObject({ x: 330, y: 230, deltaX: 10, deltaY: 10 });
+      // A late scroll should not mask the real pointer movement on release.
+      stubBox(parent, { ...box, scrollLeft: 405, scrollTop: 270 });
+      const release = { x: next.x + 10 * scale, y: next.y - 10 * scale };
+      act(() => { document.dispatchEvent(mouse('mouseup', release)); });
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 335, y: 225, deltaX: 5, deltaY: -5 });
+      expect(child.style.transform).toBe('translate(330px,230px)');
+    });
+
     it('computes exact parent bounds with padding, border, margin, and offset', () => {
       const onDrag = vi.fn();
       const { getByTestId } = render(

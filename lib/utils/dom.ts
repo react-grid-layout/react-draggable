@@ -82,12 +82,18 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
   };
 }
 
-export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets): Bounds {
+export function computeBounds(
+  node: HTMLElement, boundNode: HTMLElement, i: BoxInsets, scroll: {left: number, top: number} | null
+): Bounds {
+  // The layout origin can change independently of the current drag's scroll.
+  const shared = scroll && node.offsetParent !== boundNode;
+  const x = (shared ? boundNode.offsetLeft + boundNode.clientLeft : 0) + (scroll?.left ?? 0) - node.offsetLeft;
+  const y = (shared ? boundNode.offsetTop + boundNode.clientTop : 0) + (scroll?.top ?? 0) - node.offsetTop;
   return {
-    left: -node.offsetLeft + i.pl + i.ml,
-    top: -node.offsetTop + i.pt + i.mt,
-    right: boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - node.offsetLeft - i.mr,
-    bottom: boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - node.offsetTop - i.mb,
+    left: x + i.pl + i.ml,
+    top: y + i.pt + i.mt,
+    right: x + boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - i.mr,
+    bottom: y + boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - i.mb,
   };
 }
 

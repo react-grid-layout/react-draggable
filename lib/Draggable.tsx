@@ -37,6 +37,18 @@ export type DraggableProps = DraggableCoreProps & DraggableDefaultProps & {
 
 const normTransform = (s: string): string => s.replace(/\s+/g, '');
 
+// Core subtracts the reference's client rect. A descendant can still be
+// anchored outside the scroller, either directly or through a wrapper.
+function referenceScrollsWithParent(reference: HTMLElement | undefined, parent: HTMLElement): boolean {
+  if (!reference || reference === parent || !parent.contains(reference)) return false;
+  const win = parent.ownerDocument.defaultView!;
+  for (let el: HTMLElement | null = reference; el && el !== parent; el = el.parentElement) {
+    const {position} = win.getComputedStyle(el);
+    if ((position === 'absolute' || position === 'fixed') && !parent.contains(el.offsetParent)) return false;
+  }
+  return true;
+}
+
 class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   declare props: DraggableProps;
 
@@ -166,13 +178,72 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     this._directRaw = dragging ? val : null;
   }
 
+  private _parentScroll: {
+    parent: HTMLElement, node: HTMLElement, style: CSSStyleDeclaration,
+    left: number, top: number, x: number, y: number,
+  } | null = null;
+
+  protected override _readPoint(isStop: boolean, pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+    const point = super._readPoint(isStop, pt, node);
+    const parent = node.parentElement;
+    const prev = this.dragging && this._parentScroll?.parent === parent ? this._parentScroll : null;
+    const {bounds, offsetParent} = this.props;
+    const op = bounds === 'parent' || prev ? node.offsetParent : null;
+    // Keep an active drag in the same scroll coordinates if bounds are disabled
+    // or the parent becomes positioned. New drags still require a shared origin.
+    if (!parent || !prev && (op == null || op === parent || op !== parent.offsetParent)) {
+      this._parentScroll = null;
+      return point;
+    }
+
+    const {scrollLeft, scrollTop} = parent;
+    // Core includes the parent's scroll directly, or indirectly through a
+    // descendant reference's moving client rect. Count it only once.
+    const reference = offsetParent || op;
+    if (reference === parent) {
+      point[0] -= scrollLeft;
+      point[1] -= scrollTop;
+    }
+    // Release does not render a new transform. Preserve the last move's
+    // correction and leave any real pointer delta intact, even if onStop vetoes.
+    if (isStop && prev) {
+      point[0] += prev.x;
+      point[1] += prev.y;
+      return point;
+    }
+    const scroll = prev ?? {
+      parent, node, style: node.ownerDocument.defaultView!.getComputedStyle(node),
+      left: 0, top: 0, x: 0, y: 0,
+    };
+    if (scroll.node !== node) {
+      scroll.node = node;
+      scroll.style = node.ownerDocument.defaultView!.getComputedStyle(node);
+    }
+    const {position} = scroll.style;
+    const movesWithParent = position !== 'absolute' && position !== 'fixed';
+    const left = movesWithParent ? scrollLeft : 0;
+    const top = movesWithParent ? scrollTop : 0;
+    // Only scale new scroll deltas. A zoom change must not rescale earlier movement.
+    if (prev && (left !== scroll.left || top !== scroll.top) && !referenceScrollsWithParent(offsetParent, parent)) {
+      scroll.x += (left - scroll.left) * this.props.scale;
+      scroll.y += (top - scroll.top) * this.props.scale;
+    }
+    scroll.left = left;
+    scroll.top = top;
+    this._parentScroll = scroll;
+    point[0] += scroll.x;
+    point[1] += scroll.y;
+    return point;
+  }
+
   private _resolveBounds(node: HTMLElement, bounds: Bounds | string): Bounds {
     if (typeof bounds !== 'string') return bounds;
+    const scroll = bounds === 'parent' ? this._parentScroll : null;
     // When user supplies onDrag, layout/CSS/DOM can change inside the callback,
     // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
     if (this.props.onDrag !== noop) {
       const bn = resolveBoundNode(node, bounds);
-      return computeBounds(node, bn, readBoxInsets(node, bn));
+      return computeBounds(node, bn, readBoxInsets(node, bn), scroll);
     }
     if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
       const bn = resolveBoundNode(node, bounds);
@@ -180,7 +251,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._insetsCache = readBoxInsets(node, bn);
       this._boundsKey = bounds;
     }
-    return computeBounds(node, this._boundNodeCache, this._insetsCache);
+    return computeBounds(node, this._boundNodeCache, this._insetsCache, scroll);
   }
 
   protected override _emitStart(
@@ -286,6 +357,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   }
 
   private _settle(node: HTMLElement): void {
+    this._parentScroll = null;
     this._clearBoundsCache();
     this._slackX = 0;
     this._slackY = 0;

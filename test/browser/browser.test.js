@@ -176,6 +176,140 @@ describe('Browser Tests', () => {
   });
 
   describe('Bounds', () => {
+    it('tracks the pointer and all four edges inside a static parent', async () => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const h = React.createElement;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          h('div', { style: { position: 'relative', padding: '30px 0 0 50px' } },
+            // Suppress native autoscroll so only the scripted scroll moves the viewport.
+            h('div', { id: 'parent', onMouseDown: e => e.preventDefault(), style: {
+              overflow: 'auto', width: 150, height: 100, padding: 10, border: '3px solid'
+            } },
+              h(Draggable, { nodeRef: ref, bounds: 'parent' },
+                h('div', { id: 'child', ref, style: { width: 100, height: 40 } })),
+              h('div', { style: { width: 500, height: 400 } })
+            )
+          )
+        );
+      });
+      const child = await page.waitForSelector('#child');
+      const { x, y } = await child.boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      await page.mouse.move(x + 25, y + 25);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 15, y: y + 15 });
+
+      const [width, height] = await page.$eval('#parent', el => {
+        el.scrollTo(300, 200);
+        return [el.clientWidth, el.clientHeight];
+      });
+      await page.mouse.move(x + 30, y + 30);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 20, y: y + 20 });
+      await page.mouse.move(x + 95, y + 85);
+      expect(await child.boundingBox()).toMatchObject({ x: x + width - 120, y: y + height - 60 });
+      await page.mouse.move(x, y);
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+      await page.mouse.up();
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+    }, 30000);
+
+    it.each(['absolute', 'fixed'])('ignores static parent scroll for a %s child', async position => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(position => {
+        const { React, ReactDOM, Draggable } = window;
+        const h = React.createElement;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          h('div', { style: { position: 'relative', transform: 'translateZ(0)', padding: 30 } },
+            h('div', { id: 'parent', style: { overflow: 'auto', width: 250, height: 160 } },
+              h(Draggable, { nodeRef: ref, bounds: 'parent' },
+                h('div', { id: 'child', ref, style: { position, width: 100, height: 40 } })),
+              h('div', { style: { width: 600, height: 400 } })
+            )
+          )
+        );
+      }, position);
+      const child = await page.waitForSelector('#child');
+      const { x, y } = await child.boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      await page.$eval('#parent', el => el.scrollTo(100, 60));
+      expect(await child.boundingBox()).toMatchObject({ x, y });
+      await page.mouse.move(x + 30, y + 30);
+      expect(await child.boundingBox()).toMatchObject({ x: x + 20, y: y + 20 });
+      await page.mouse.up();
+    }, 30000);
+
+    it.each([
+      ['positioned parent', 2, 120, 80],
+      ['disabled bounds', 1, 140, 100],
+      ['sibling offsetParent', 1, 140, 100],
+      ['absolute sibling offsetParent', 1, 140, 100],
+      ['nested sibling offsetParent', 1, 140, 100],
+      ['scroll before release', 1, 140, 100],
+      ['replacement absolute child', 1, 40, 40],
+    ])('keeps drag coordinates consistent with %s', async (scenario, scale, dx, dy) => {
+      await page.waitForFunction(() => window.Draggable);
+      await page.evaluate(({ scenario, scale }) => {
+        const { React, ReactDOM, Draggable } = window;
+        const h = React.createElement;
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        const ref = React.createRef();
+        const useSibling = scenario.endsWith('sibling offsetParent');
+        const render = changed => {
+          const replace = changed && scenario === 'replacement absolute child';
+          ReactDOM.flushSync(() => root.render(
+            h('div', { style: { position: 'relative' } },
+              h('div', { id: 'parent', style: {
+                position: changed && scenario === 'positioned parent' ? 'relative' : 'static',
+                overflow: 'auto', width: 360, height: 240
+              } },
+                h(Draggable, {
+                  nodeRef: ref, scale,
+                  bounds: changed && scenario === 'disabled bounds' ? false : 'parent',
+                  offsetParent: useSibling ? document.getElementById('sibling') : undefined,
+                  onStop: (_, data) => { window.stopPosition = [data.x, data.y]; }
+                }, h(replace ? 'section' : 'div', { id: 'child', ref, style: {
+                  position: replace ? 'absolute' : 'static', width: 120, height: 90
+                } })),
+                h('div', { style: { position: scenario === 'nested sibling offsetParent' ? 'absolute' : 'static' } },
+                  h('div', { id: 'sibling', style: {
+                    position: scenario === 'absolute sibling offsetParent' ? 'absolute' : 'static'
+                  } })
+                ),
+                h('div', { style: { width: 800, height: 700 } })
+              )
+            )
+          ));
+        };
+        render(false);
+        if (useSibling) render(false);
+        window.changeLayout = () => render(true);
+      }, { scenario, scale });
+      const { x, y } = await (await page.waitForSelector('#child')).boundingBox();
+      await page.mouse.move(x + 10, y + 10);
+      await page.mouse.down();
+      const scroll = () => page.$eval('#parent', el => el.scrollTo(100, 60));
+      if (scenario !== 'replacement absolute child') await scroll();
+      await page.mouse.move(x + 30, y + 30);
+      await page.evaluate(() => window.changeLayout());
+      if (scenario === 'replacement absolute child') await scroll();
+      await page.mouse.move(x + 50, y + 50);
+      if (scenario === 'scroll before release') {
+        await page.$eval('#parent', el => el.scrollBy(100, 60));
+      }
+      await page.mouse.up();
+      const translation = await page.$eval('#child', el => {
+        const matrix = new DOMMatrix(getComputedStyle(el).transform);
+        return [matrix.m41, matrix.m42];
+      });
+      expect(translation).toEqual([dx, dy]);
+      expect(await page.evaluate(() => window.stopPosition)).toEqual(translation);
+    }, 30000);
+
     it('should clip dragging to bounds object', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;
