@@ -100,7 +100,6 @@ Keep a passing trace of the observed bug and add a top-level `knownBug` string:
 | R2 | A vetoed stop over the node runs twice |
 | R3 | Returning false from a touch drag fails to stop it |
 | R4 | A second start repeats the start callback and resets the origin |
-| R5 | Idle sibling unmount clears the active selection hack and text selection |
 | R6 | Stop data includes release movement that the transform never renders |
 | R7 | Stop data bypasses bounds |
 | R9 | Replacing the child leaves touchstart attached to the detached node |
