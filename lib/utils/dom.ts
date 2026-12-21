@@ -103,7 +103,7 @@ export function addUserSelectStyles(doc: Document | null | undefined, nonce?: st
     const n = nonce ?? (typeof __webpack_nonce__ !== 'undefined' ? __webpack_nonce__ : undefined);
     if (n) el.setAttribute('nonce', n);
     el.textContent =
-      `.${USER_SELECT_CLASS} {-webkit-user-select: none; user-select: none;}\n` +
+      `.${USER_SELECT_CLASS}, .${USER_SELECT_CLASS} * {-webkit-user-select: none; user-select: none;}\n` +
       `.${USER_SELECT_CLASS} *::-moz-selection {all: inherit;}\n` +
       `.${USER_SELECT_CLASS} *::selection {all: inherit;}\n`;
     doc.getElementsByTagName('head')[0].appendChild(el);

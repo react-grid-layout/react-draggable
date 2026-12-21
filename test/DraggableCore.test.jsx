@@ -778,6 +778,29 @@ describe('DraggableCore', () => {
       expect(getComputedStyle(document.body).userSelect).toBe(before);
     });
 
+    it('temporarily suppresses explicit selection styles on the draggable and nearby text', () => {
+      // Start with the page styles in place before the first drag injects the shared stylesheet.
+      document.getElementById('react-draggable-style-el')?.remove();
+      const { getByText } = render(
+        <>
+          <style>{'article { user-select: text; } p { user-select: all; }'}</style>
+          <DraggableCoreWrapper>
+            <article>Drag here</article>
+          </DraggableCoreWrapper>
+          <p>Outside text</p>
+        </>
+      );
+      const handle = getByText('Drag here');
+      const outside = getByText('Outside text');
+      const selection = () => [handle, outside].map(el => getComputedStyle(el).userSelect);
+
+      expect(selection()).toEqual(['text', 'all']);
+      startDrag(handle, { x: 0, y: 0 });
+      expect(selection()).toEqual(['none', 'none']);
+      endDrag(handle, { x: 0, y: 0 });
+      expect(selection()).toEqual(['text', 'all']);
+    });
+
     it('should not add class when enableUserSelectHack is false', () => {
       const { container } = render(
         <DraggableCoreWrapper enableUserSelectHack={false}>
