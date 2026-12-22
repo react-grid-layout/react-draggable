@@ -84,6 +84,39 @@ describe('DraggableCore', () => {
       expect(callData.deltaY).toBe(100);
     });
 
+    it('keeps drag coordinates continuous when the native offset parent changes', () => {
+      const onDrag = vi.fn();
+      const onStart = vi.fn();
+      const { container } = render(
+        <div>
+          <DraggableCoreWrapper onStart={onStart} onDrag={onDrag}>
+            <div />
+          </DraggableCoreWrapper>
+        </div>
+      );
+      const parent = container.firstChild;
+      const node = parent.firstChild;
+      let offsetParent = document.body;
+      Object.defineProperty(node, 'offsetParent', { get: () => offsetParent });
+      vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue({ left: 50, top: 30 });
+
+      startDrag(node, { x: 80, y: 60 });
+      moveDrag({ x: 100, y: 80 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 20 });
+
+      offsetParent = parent;
+      moveDrag({ x: 120, y: 100 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 20 });
+      parent.scrollLeft = 10;
+      moveDrag({ x: 130, y: 110 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 10 });
+      endDrag(node, { x: 130, y: 110 });
+
+      startDrag(node, { x: 130, y: 110 });
+      expect(onStart.mock.lastCall[1]).toMatchObject({ x: 90, y: 80 });
+      endDrag(node, { x: 130, y: 110 });
+    });
+
     it('should call onStop when mouse up', () => {
       const onStop = vi.fn();
       const { container } = render(

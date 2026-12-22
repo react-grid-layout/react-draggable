@@ -76,6 +76,38 @@ describe('Browser Tests', () => {
       expect(finalTransform).toMatch(/translate\(100px,?\s*100px\)/);
     }, 30000);
 
+    it('should keep dragging when the parent becomes positioned', async () => {
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const root = document.getElementById('root');
+        const ref = React.createRef();
+        ReactDOM.createRoot(root).render(
+          React.createElement('div', { style: { position: 'relative', padding: '30px 0 0 50px' } },
+            React.createElement('div', { id: 'parent', style: { width: '360px', height: '240px' } },
+              React.createElement(Draggable, { nodeRef: ref, bounds: 'parent' },
+                React.createElement('div', {
+                  ref, id: 'draggable-test',
+                  style: { width: '120px', height: '90px', background: 'blue' }
+                })
+              )
+            )
+          )
+        );
+      });
+
+      await page.waitForSelector('#draggable-test');
+      const box = await (await page.$('#draggable-test')).boundingBox();
+      await page.mouse.move(box.x + 30, box.y + 30);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 50, box.y + 50);
+      expect(await page.$eval('#draggable-test', el => el.style.transform)).toBe('translate(20px, 20px)');
+
+      await page.$eval('#parent', el => { el.style.position = 'relative'; });
+      await page.mouse.move(box.x + 70, box.y + 70);
+      await page.mouse.up();
+      expect(await page.$eval('#draggable-test', el => el.style.transform)).toBe('translate(40px, 40px)');
+    }, 30000);
+
     it('should honor x axis constraint', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;
