@@ -154,6 +154,23 @@ export default class DraggableCore<
     return positions;
   }
 
+  private _scrollInViewport(element: Element, dx: number, dy: number): [number, number] {
+    // CSS transform matrices map local scroll vectors into viewport coordinates.
+    // Translation components do not affect vectors.
+    const view = element.ownerDocument.defaultView;
+    let ancestor: Element | null = element;
+    while (ancestor && view) {
+      const style = view.getComputedStyle(ancestor);
+      if (style.transform && style.transform !== 'none' && view.DOMMatrixReadOnly) {
+        const matrix = new view.DOMMatrixReadOnly(style.transform);
+        [dx, dy] = [matrix.a * dx + matrix.c * dy, matrix.b * dx + matrix.d * dy];
+      }
+      if ((ancestor as HTMLElement).offsetParent === null && style.position === 'fixed') break;
+      ancestor = ancestor.parentElement ?? (ancestor.getRootNode() as ShadowRoot).host ?? null;
+    }
+    return [dx, dy];
+  }
+
   private _readOrigin(op: HTMLElement): [number, number] {
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
     return [op.scrollLeft - (rect ? rect.left : 0), op.scrollTop - (rect ? rect.top : 0)];
@@ -279,8 +296,10 @@ export default class DraggableCore<
         const origin = this._readOrigin(offsetParent);
         const scroll = this._captureScroll(offsetParent);
         [x, y] = this._readPoint(pt, origin);
-        const previousParent = this._coordinateParent;
-        if (previousParent !== offsetParent) {
+        if (this._coordinateParent !== offsetParent) {
+          // The first scroll entry belongs to the cached origin, even if that
+          // parent temporarily lost its layout box.
+          const previousParent = this._coordinateScroll.keys().next().value as HTMLElement | undefined;
           // Keep the previous layout origin, but include scrolling since the last move.
           const previousOrigin: [number, number] = [...this._coordinateOrigin];
           for (const [element, [left, top]] of Array.from(this._coordinateScroll)) {
@@ -295,15 +314,11 @@ export default class DraggableCore<
               const dy = currentScroll[1] - top;
               // The parent's own scroll is already in the origin formula. Ancestor scroll moves
               // its bounding rectangle in screen pixels, which may be scaled by CSS transforms.
-              if (element !== previousParent && (dx || dy)) {
-                const rect = element.getBoundingClientRect();
-                const {offsetWidth, offsetHeight} = element as HTMLElement;
-                previousOrigin[0] += dx * (offsetWidth ? rect.width / offsetWidth || 1 : 1);
-                previousOrigin[1] += dy * (offsetHeight ? rect.height / offsetHeight || 1 : 1);
-              } else {
-                previousOrigin[0] += dx;
-                previousOrigin[1] += dy;
-              }
+              const [screenX, screenY] = element !== previousParent && (dx || dy)
+                ? this._scrollInViewport(element, dx, dy)
+                : [dx, dy];
+              previousOrigin[0] += screenX;
+              previousOrigin[1] += screenY;
             }
             // Scrolling above a viewport-fixed element does not move its origin.
             if ((element as HTMLElement).offsetParent === null &&
