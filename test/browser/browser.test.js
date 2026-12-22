@@ -108,6 +108,47 @@ describe('Browser Tests', () => {
       expect(await page.$eval('#draggable-test', el => el.style.transform)).toBe('translate(40px, 40px)');
     }, 30000);
 
+    it.each(['fixed', 'scaled', 'fixed-scaled'])('preserves drag delta when switching %s offset parents after ancestor scrolling', async (kind) => {
+      await page.evaluate(kind => {
+        const { React, ReactDOM, DraggableCore } = window;
+        const scroller = document.createElement('div');
+        Object.assign(scroller.style, { width: '300px', height: '120px', overflow: 'auto' });
+        if (kind.includes('scaled')) Object.assign(scroller.style, { transform: 'scale(2)', transformOrigin: 'top left' });
+        const content = document.createElement('div');
+        Object.assign(content.style, { width: '800px', height: '100px', position: 'relative' });
+        const parents = [document.createElement('div'), document.createElement('div')];
+        for (const parent of parents) {
+          Object.assign(parent.style, { position: kind.startsWith('fixed') ? 'fixed' : 'absolute', left: '50px', top: '30px', width: '40px', height: '40px' });
+          content.appendChild(parent);
+        }
+        scroller.appendChild(content);
+        document.body.appendChild(scroller);
+        const ref = React.createRef();
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        window.dragDeltas = [];
+        const render = index => ReactDOM.flushSync(() => root.render(
+          React.createElement(DraggableCore, {
+            nodeRef: ref, offsetParent: parents[index], scale: kind.includes('scaled') ? 2 : 1,
+            onDrag: (_event, data) => window.dragDeltas.push(data.deltaX)
+          }, React.createElement('div', { id: 'drag-switch', ref, style: { width: '100px', height: '60px' } }))
+        ));
+        render(0);
+        window.scrollAndSwitch = () => {
+          scroller.scrollLeft = 10;
+          render(1);
+        };
+      }, kind);
+
+      const box = await (await page.$('#drag-switch')).boundingBox();
+      await page.mouse.move(box.x + 10, box.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 30, box.y + 10);
+      await page.evaluate(() => window.scrollAndSwitch());
+      await page.mouse.move(box.x + 50, box.y + 10);
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.dragDeltas)).toEqual(kind.includes('scaled') ? [10, 20] : [20, 20]);
+    }, 30000);
+
     it('should honor x axis constraint', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

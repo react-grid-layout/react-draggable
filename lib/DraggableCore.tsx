@@ -283,18 +283,32 @@ export default class DraggableCore<
         if (previousParent !== offsetParent) {
           // Keep the previous layout origin, but include scrolling since the last move.
           const previousOrigin: [number, number] = [...this._coordinateOrigin];
-          this._coordinateScroll.forEach(([left, top], element) => {
-            if (previousParent && previousParent === previousParent.ownerDocument.body && element !== previousParent) return;
+          for (const [element, [left, top]] of Array.from(this._coordinateScroll)) {
+            if (previousParent && previousParent === previousParent.ownerDocument.body && element !== previousParent) break;
             const currentScroll = scroll.get(element) ?? (
               previousParent && element === previousParent && this._hasLayoutBox(previousParent)
                 ? [element.scrollLeft, element.scrollTop]
                 : undefined
             );
             if (currentScroll) {
-              previousOrigin[0] += currentScroll[0] - left;
-              previousOrigin[1] += currentScroll[1] - top;
+              const dx = currentScroll[0] - left;
+              const dy = currentScroll[1] - top;
+              // The parent's own scroll is already in the origin formula. Ancestor scroll moves
+              // its bounding rectangle in screen pixels, which may be scaled by CSS transforms.
+              if (element !== previousParent && (dx || dy)) {
+                const rect = element.getBoundingClientRect();
+                const {offsetWidth, offsetHeight} = element as HTMLElement;
+                previousOrigin[0] += dx * (offsetWidth ? rect.width / offsetWidth || 1 : 1);
+                previousOrigin[1] += dy * (offsetHeight ? rect.height / offsetHeight || 1 : 1);
+              } else {
+                previousOrigin[0] += dx;
+                previousOrigin[1] += dy;
+              }
             }
-          });
+            // Scrolling above a viewport-fixed element does not move its origin.
+            if ((element as HTMLElement).offsetParent === null &&
+                element.ownerDocument.defaultView?.getComputedStyle(element).position === 'fixed') break;
+          }
           const [oldX, oldY] = this._readPoint(pt, previousOrigin);
           this._coordinateOffset[0] += oldX - x;
           this._coordinateOffset[1] += oldY - y;
