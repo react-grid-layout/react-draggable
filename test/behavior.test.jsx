@@ -107,6 +107,7 @@ describe('Public behavioral contract tests', () => {
       document.body.appendChild(offsetParent);
       stubBox(offsetParent, { scrollLeft: 30, scrollTop: 40 });
       vi.spyOn(offsetParent, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 20 });
+      vi.spyOn(offsetParent, 'getClientRects').mockReturnValue([{}]);
 
       const onStart = vi.fn();
       const onDrag = vi.fn();
@@ -135,6 +136,7 @@ describe('Public behavioral contract tests', () => {
       let left = 100;
       let top = 50;
       vi.spyOn(parent, 'getBoundingClientRect').mockImplementation(() => ({ left, top }));
+      vi.spyOn(parent, 'getClientRects').mockReturnValue([{}]);
 
       let width = 200;
       const widths = [];
@@ -171,6 +173,7 @@ describe('Public behavioral contract tests', () => {
       const scroller = document.createElement('div');
       stubBox(scroller, { scrollTop: 0 });
       vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0 });
+      vi.spyOn(scroller, 'getClientRects').mockReturnValue([{}]);
       shadow.appendChild(scroller);
 
       const seenY = [];

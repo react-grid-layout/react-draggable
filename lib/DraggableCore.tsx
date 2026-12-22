@@ -92,6 +92,7 @@ export default class DraggableCore<
   private _seenMove?: Event;
   private _coordinateParent?: HTMLElement;
   private _coordinateOrigin: [number, number] = [0, 0];
+  private _coordinateScroll: [number, number] = [0, 0];
   private _coordinateOffset: [number, number] = [0, 0];
   private _warnedAboutNodeRef = false;
 
@@ -135,6 +136,10 @@ export default class DraggableCore<
 
   private _offsetParent(node: HTMLElement): HTMLElement {
     return (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
+  }
+
+  private _hasLayoutBox(op: HTMLElement): boolean {
+    return op === op.ownerDocument.body || op.getClientRects().length > 0;
   }
 
   private _readOrigin(op: HTMLElement): [number, number] {
@@ -225,6 +230,7 @@ export default class DraggableCore<
     this.dragging = true;
     this._coordinateParent = offsetParent;
     this._coordinateOrigin = origin;
+    this._coordinateScroll = [offsetParent.scrollLeft, offsetParent.scrollTop];
     this._coordinateOffset = [0, 0];
     this.lastX = x;
     this.lastY = y;
@@ -256,20 +262,29 @@ export default class DraggableCore<
     let [x, y] = [this.lastX, this.lastY];
     if (!cutOff) {
       const offsetParent = this._offsetParent(node);
-      const origin = this._readOrigin(offsetParent);
-      [x, y] = this._readPoint(pt, origin);
-      if (this._coordinateParent && this._coordinateParent !== offsetParent) {
-        // Express both readings in the same coordinate space when the layout changes.
+      if (this._hasLayoutBox(offsetParent)) {
+        const origin = this._readOrigin(offsetParent);
+        [x, y] = this._readPoint(pt, origin);
         const previousParent = this._coordinateParent;
-        const previousOrigin = previousParent === previousParent.ownerDocument.body || previousParent.getClientRects().length
-          ? this._readOrigin(previousParent)
-          : this._coordinateOrigin;
-        const [oldX, oldY] = this._readPoint(pt, previousOrigin);
-        this._coordinateOffset[0] += oldX - x;
-        this._coordinateOffset[1] += oldY - y;
+        if (previousParent !== offsetParent) {
+          // Keep the previous layout origin, but include scrolling since the last move.
+          const previousOrigin: [number, number] = [...this._coordinateOrigin];
+          if (previousParent && this._hasLayoutBox(previousParent)) {
+            previousOrigin[0] += previousParent.scrollLeft - this._coordinateScroll[0];
+            previousOrigin[1] += previousParent.scrollTop - this._coordinateScroll[1];
+          }
+          const [oldX, oldY] = this._readPoint(pt, previousOrigin);
+          this._coordinateOffset[0] += oldX - x;
+          this._coordinateOffset[1] += oldY - y;
+        }
+        this._coordinateParent = offsetParent;
+        this._coordinateOrigin = origin;
+        this._coordinateScroll = [offsetParent.scrollLeft, offsetParent.scrollTop];
+      } else {
+        // A parent without a layout box cannot provide a new coordinate origin.
+        [x, y] = this._readPoint(pt, this._coordinateOrigin);
+        this._coordinateParent = undefined;
       }
-      this._coordinateParent = offsetParent;
-      this._coordinateOrigin = origin;
       x += this._coordinateOffset[0];
       y += this._coordinateOffset[1];
     }
