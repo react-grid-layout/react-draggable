@@ -91,6 +91,7 @@ export default class DraggableCore<
   private _group?: TouchGroup;
   private _seenMove?: Event;
   private _coordinateParent?: HTMLElement;
+  private _coordinateOrigin: [number, number] = [0, 0];
   private _coordinateOffset: [number, number] = [0, 0];
   private _warnedAboutNodeRef = false;
 
@@ -136,13 +137,14 @@ export default class DraggableCore<
     return (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
   }
 
-  private _readPoint(pt: {clientX: number, clientY: number}, op: HTMLElement): [number, number] {
+  private _readOrigin(op: HTMLElement): [number, number] {
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
+    return [op.scrollLeft - (rect ? rect.left : 0), op.scrollTop - (rect ? rect.top : 0)];
+  }
+
+  private _readPoint(pt: {clientX: number, clientY: number}, origin: [number, number]): [number, number] {
     const scale = this._applyCoreScale ? this.props.scale : 1;
-    return [
-      (pt.clientX + op.scrollLeft - (rect ? rect.left : 0)) / scale,
-      (pt.clientY + op.scrollTop - (rect ? rect.top : 0)) / scale,
-    ];
+    return [(pt.clientX + origin[0]) / scale, (pt.clientY + origin[1]) / scale];
   }
 
   private _callHandler(
@@ -206,7 +208,8 @@ export default class DraggableCore<
     if (!pt) return;
 
     const offsetParent = this._offsetParent(node);
-    const [x, y] = this._readPoint(pt, offsetParent);
+    const origin = this._readOrigin(offsetParent);
+    const [x, y] = this._readPoint(pt, origin);
     const isStart = !isNum(this.lastX);
     log('DraggableCore: handleDragStart: %j', {x, y});
     if (this._emitStart(e, node, x, y, isStart ? 0 : x - this.lastX, isStart ? 0 : y - this.lastY) === false || !this.mounted) {
@@ -221,6 +224,7 @@ export default class DraggableCore<
     this._events = events;
     this.dragging = true;
     this._coordinateParent = offsetParent;
+    this._coordinateOrigin = origin;
     this._coordinateOffset = [0, 0];
     this.lastX = x;
     this.lastY = y;
@@ -252,14 +256,20 @@ export default class DraggableCore<
     let [x, y] = [this.lastX, this.lastY];
     if (!cutOff) {
       const offsetParent = this._offsetParent(node);
-      [x, y] = this._readPoint(pt, offsetParent);
+      const origin = this._readOrigin(offsetParent);
+      [x, y] = this._readPoint(pt, origin);
       if (this._coordinateParent && this._coordinateParent !== offsetParent) {
         // Express both readings in the same coordinate space when the layout changes.
-        const [oldX, oldY] = this._readPoint(pt, this._coordinateParent);
+        const previousParent = this._coordinateParent;
+        const previousOrigin = previousParent === previousParent.ownerDocument.body || previousParent.getClientRects().length
+          ? this._readOrigin(previousParent)
+          : this._coordinateOrigin;
+        const [oldX, oldY] = this._readPoint(pt, previousOrigin);
         this._coordinateOffset[0] += oldX - x;
         this._coordinateOffset[1] += oldY - y;
       }
       this._coordinateParent = offsetParent;
+      this._coordinateOrigin = origin;
       x += this._coordinateOffset[0];
       y += this._coordinateOffset[1];
     }

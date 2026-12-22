@@ -117,6 +117,35 @@ describe('DraggableCore', () => {
       endDrag(node, { x: 130, y: 110 });
     });
 
+    it('preserves drag coordinates when an explicit offset parent is replaced and removed', () => {
+      const onDrag = vi.fn();
+      const previousParent = document.createElement('div');
+      const nextParent = document.createElement('div');
+      document.body.append(previousParent, nextParent);
+      vi.spyOn(previousParent, 'getBoundingClientRect').mockImplementation(() => ({
+        left: previousParent.isConnected ? 50 : 0,
+        top: previousParent.isConnected ? 30 : 0,
+      }));
+      vi.spyOn(nextParent, 'getBoundingClientRect').mockReturnValue({ left: 50, top: 30 });
+      const withParent = offsetParent => (
+        <DraggableCoreWrapper onDrag={onDrag} offsetParent={offsetParent}><div /></DraggableCoreWrapper>
+      );
+      const { container, rerender } = render(withParent(previousParent));
+      const node = container.firstChild;
+      try {
+        startDrag(node, { x: 80, y: 60 });
+        moveDrag({ x: 100, y: 80 });
+        previousParent.remove();
+        rerender(withParent(nextParent));
+        moveDrag({ x: 120, y: 100 });
+        expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 20 });
+        endDrag(node, { x: 120, y: 100 });
+      } finally {
+        previousParent.remove();
+        nextParent.remove();
+      }
+    });
+
     it('should call onStop when mouse up', () => {
       const onStop = vi.fn();
       const { container } = render(
