@@ -92,7 +92,7 @@ export default class DraggableCore<
   private _seenMove?: Event;
   private _coordinateParent?: HTMLElement;
   private _coordinateOrigin: [number, number] = [0, 0];
-  private _coordinateScroll: [number, number] = [0, 0];
+  private _coordinateScroll = new Map<Element, [number, number]>();
   private _coordinateOffset: [number, number] = [0, 0];
   private _warnedAboutNodeRef = false;
 
@@ -111,6 +111,8 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
+    this._coordinateParent = undefined;
+    this._coordinateScroll.clear();
     this._group?.stops.delete(this._stop);
     const node = this.findDOMNode();
     if (!node) return;
@@ -140,6 +142,16 @@ export default class DraggableCore<
 
   private _hasLayoutBox(op: HTMLElement): boolean {
     return op === op.ownerDocument.body || op.getClientRects().length > 0;
+  }
+
+  private _captureScroll(op: HTMLElement): Map<Element, [number, number]> {
+    const positions = new Map<Element, [number, number]>();
+    let element: Element | null = op;
+    while (element) {
+      positions.set(element, [element.scrollLeft, element.scrollTop]);
+      element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host ?? null;
+    }
+    return positions;
   }
 
   private _readOrigin(op: HTMLElement): [number, number] {
@@ -214,6 +226,7 @@ export default class DraggableCore<
 
     const offsetParent = this._offsetParent(node);
     const origin = this._readOrigin(offsetParent);
+    const scroll = this._captureScroll(offsetParent);
     const [x, y] = this._readPoint(pt, origin);
     const isStart = !isNum(this.lastX);
     log('DraggableCore: handleDragStart: %j', {x, y});
@@ -230,7 +243,7 @@ export default class DraggableCore<
     this.dragging = true;
     this._coordinateParent = offsetParent;
     this._coordinateOrigin = origin;
-    this._coordinateScroll = [offsetParent.scrollLeft, offsetParent.scrollTop];
+    this._coordinateScroll = scroll;
     this._coordinateOffset = [0, 0];
     this.lastX = x;
     this.lastY = y;
@@ -264,22 +277,31 @@ export default class DraggableCore<
       const offsetParent = this._offsetParent(node);
       if (this._hasLayoutBox(offsetParent)) {
         const origin = this._readOrigin(offsetParent);
+        const scroll = this._captureScroll(offsetParent);
         [x, y] = this._readPoint(pt, origin);
         const previousParent = this._coordinateParent;
         if (previousParent !== offsetParent) {
           // Keep the previous layout origin, but include scrolling since the last move.
           const previousOrigin: [number, number] = [...this._coordinateOrigin];
-          if (previousParent && this._hasLayoutBox(previousParent)) {
-            previousOrigin[0] += previousParent.scrollLeft - this._coordinateScroll[0];
-            previousOrigin[1] += previousParent.scrollTop - this._coordinateScroll[1];
-          }
+          this._coordinateScroll.forEach(([left, top], element) => {
+            if (previousParent && previousParent === previousParent.ownerDocument.body && element !== previousParent) return;
+            const currentScroll = scroll.get(element) ?? (
+              previousParent && element === previousParent && this._hasLayoutBox(previousParent)
+                ? [element.scrollLeft, element.scrollTop]
+                : undefined
+            );
+            if (currentScroll) {
+              previousOrigin[0] += currentScroll[0] - left;
+              previousOrigin[1] += currentScroll[1] - top;
+            }
+          });
           const [oldX, oldY] = this._readPoint(pt, previousOrigin);
           this._coordinateOffset[0] += oldX - x;
           this._coordinateOffset[1] += oldY - y;
         }
         this._coordinateParent = offsetParent;
         this._coordinateOrigin = origin;
-        this._coordinateScroll = [offsetParent.scrollLeft, offsetParent.scrollTop];
+        this._coordinateScroll = scroll;
       } else {
         // A parent without a layout box cannot provide a new coordinate origin.
         [x, y] = this._readPoint(pt, this._coordinateOrigin);
@@ -333,6 +355,7 @@ export default class DraggableCore<
     this._group?.stops.delete(this._stop);
     this._group = undefined;
     this._coordinateParent = undefined;
+    this._coordinateScroll.clear();
     this.lastX = NaN;
     this.lastY = NaN;
   }
