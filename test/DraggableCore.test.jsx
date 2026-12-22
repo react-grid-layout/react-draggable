@@ -84,6 +84,93 @@ describe('DraggableCore', () => {
       expect(callData.deltaY).toBe(100);
     });
 
+    it('keeps drag coordinates continuous when the native offset parent changes', () => {
+      const onDrag = vi.fn();
+      const onStart = vi.fn();
+      const { container } = render(
+        <div>
+          <DraggableCoreWrapper onStart={onStart} onDrag={onDrag}>
+            <div />
+          </DraggableCoreWrapper>
+        </div>
+      );
+      const parent = container.firstChild;
+      const node = parent.firstChild;
+      let offsetParent = document.body;
+      Object.defineProperty(node, 'offsetParent', { get: () => offsetParent });
+      vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue({ left: 50, top: 30 });
+      vi.spyOn(parent, 'getClientRects').mockReturnValue([{}]);
+
+      startDrag(node, { x: 80, y: 60 });
+      moveDrag({ x: 100, y: 80 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 20 });
+
+      offsetParent = parent;
+      moveDrag({ x: 120, y: 100 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 20 });
+      parent.scrollLeft = 10;
+      moveDrag({ x: 130, y: 110 });
+      expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 20, deltaY: 10 });
+      endDrag(node, { x: 130, y: 110 });
+
+      startDrag(node, { x: 130, y: 110 });
+      expect(onStart.mock.lastCall[1]).toMatchObject({ x: 90, y: 80 });
+      endDrag(node, { x: 130, y: 110 });
+    });
+
+    it.each(['removed', 'moved', 'moved and scrolled', 'removed before the switch', 'shared ancestor scrolled', 'scrolled during onStart'])('preserves drag coordinates when an explicit offset parent is %s', change => {
+      const onDrag = vi.fn();
+      const previousParent = document.createElement('div');
+      const nextParent = document.createElement('div');
+      const sharedParent = document.createElement('div');
+      sharedParent.append(previousParent, nextParent);
+      document.body.append(sharedParent);
+      let previousLeft = 50;
+      vi.spyOn(previousParent, 'getClientRects').mockImplementation(() => previousParent.isConnected ? [{}] : []);
+      vi.spyOn(nextParent, 'getClientRects').mockReturnValue([{}]);
+      vi.spyOn(previousParent, 'getBoundingClientRect').mockImplementation(() => ({
+        left: previousParent.isConnected ? previousLeft - sharedParent.scrollLeft : 0,
+        top: previousParent.isConnected ? 30 : 0,
+      }));
+      vi.spyOn(nextParent, 'getBoundingClientRect').mockImplementation(() => ({ left: 50 - sharedParent.scrollLeft, top: 30 }));
+      const withParent = offsetParent => (
+        <DraggableCoreWrapper onDrag={onDrag} offsetParent={offsetParent} onStart={() => {
+          if (change === 'scrolled during onStart') previousParent.scrollLeft = 10;
+        }}><div /></DraggableCoreWrapper>
+      );
+      const { container, rerender } = render(withParent(previousParent));
+      const node = container.firstChild;
+      try {
+        startDrag(node, { x: 80, y: 60 });
+        if (change !== 'scrolled during onStart') moveDrag({ x: 100, y: 80 });
+        if (change === 'shared ancestor scrolled') {
+          sharedParent.scrollLeft = 10;
+        } else if (change === 'scrolled during onStart') {
+          nextParent.scrollLeft = 10;
+        } else if (change === 'moved' || change === 'moved and scrolled') {
+          previousLeft = 150;
+          if (change === 'moved and scrolled') previousParent.scrollLeft = 10;
+        } else {
+          previousParent.remove();
+        }
+        if (change === 'removed before the switch') {
+          moveDrag({ x: 110, y: 90 });
+          expect(onDrag.mock.lastCall[1]).toMatchObject({ deltaX: 10, deltaY: 10 });
+        }
+        rerender(withParent(nextParent));
+        moveDrag({ x: 120, y: 100 });
+        const delta = change === 'removed before the switch' ? 10 : change === 'scrolled during onStart' ? 40 : 20;
+        expect(onDrag.mock.lastCall[1]).toMatchObject({
+          deltaX: delta + (['moved and scrolled', 'shared ancestor scrolled', 'scrolled during onStart'].includes(change) ? 10 : 0),
+          deltaY: delta,
+        });
+        endDrag(node, { x: 120, y: 100 });
+      } finally {
+        previousParent.remove();
+        sharedParent.remove();
+      }
+    });
+
     it('should call onStop when mouse up', () => {
       const onStop = vi.fn();
       const { container } = render(

@@ -76,6 +76,134 @@ describe('Browser Tests', () => {
       expect(finalTransform).toMatch(/translate\(100px,?\s*100px\)/);
     }, 30000);
 
+    it('should keep dragging when the parent becomes positioned', async () => {
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const root = document.getElementById('root');
+        const ref = React.createRef();
+        ReactDOM.createRoot(root).render(
+          React.createElement('div', { style: { position: 'relative', padding: '30px 0 0 50px' } },
+            React.createElement('div', { id: 'parent', style: { width: '360px', height: '240px' } },
+              React.createElement(Draggable, { nodeRef: ref, bounds: 'parent' },
+                React.createElement('div', {
+                  ref, id: 'draggable-test',
+                  style: { width: '120px', height: '90px', background: 'blue' }
+                })
+              )
+            )
+          )
+        );
+      });
+
+      await page.waitForSelector('#draggable-test');
+      const box = await (await page.$('#draggable-test')).boundingBox();
+      await page.mouse.move(box.x + 30, box.y + 30);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 50, box.y + 50);
+      expect(await page.$eval('#draggable-test', el => el.style.transform)).toBe('translate(20px, 20px)');
+
+      await page.$eval('#parent', el => { el.style.position = 'relative'; });
+      await page.mouse.move(box.x + 70, box.y + 70);
+      await page.mouse.up();
+      expect(await page.$eval('#draggable-test', el => el.style.transform)).toBe('translate(40px, 40px)');
+    }, 30000);
+
+    it.each(['fixed', 'scaled', 'fixed-scaled', 'fractional', 'mirrored', 'rotated', 'nested-scaled'])('preserves drag delta when switching %s offset parents after ancestor scrolling', async (kind) => {
+      await page.evaluate(kind => {
+        const { React, ReactDOM, DraggableCore } = window;
+        const scroller = document.createElement('div');
+        Object.assign(scroller.style, { width: '300px', height: '120px', overflow: 'auto' });
+        if (kind.includes('scaled')) Object.assign(scroller.style, { transform: 'scale(2)', transformOrigin: 'top left' });
+        if (kind === 'fractional') scroller.style.width = '300.25px';
+        if (kind === 'mirrored') scroller.style.transform = 'scaleX(-1)';
+        if (kind === 'rotated') scroller.style.transform = 'rotate(90deg)';
+        const content = document.createElement('div');
+        Object.assign(content.style, { width: '1800px', height: '100px', position: 'relative' });
+        const parents = [document.createElement('div'), document.createElement('div')];
+        for (const parent of parents) {
+          Object.assign(parent.style, { position: kind.startsWith('fixed') ? 'fixed' : 'absolute', left: '50px', top: '30px', width: '40px', height: '40px' });
+          content.appendChild(parent);
+        }
+        scroller.appendChild(content);
+        if (kind === 'nested-scaled') {
+          const wrapper = document.createElement('div');
+          Object.assign(wrapper.style, { transform: 'scale(1.5)', transformOrigin: 'top left' });
+          wrapper.appendChild(scroller);
+          document.body.appendChild(wrapper);
+        } else {
+          document.body.appendChild(scroller);
+        }
+        const ref = React.createRef();
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        window.dragDeltas = [];
+        const render = index => ReactDOM.flushSync(() => root.render(
+          React.createElement(DraggableCore, {
+            nodeRef: ref, offsetParent: parents[index], scale: kind.includes('scaled') ? 2 : 1,
+            onDrag: (_event, data) => window.dragDeltas.push([data.deltaX, data.deltaY])
+          }, React.createElement('div', { id: 'drag-switch', ref, style: { width: '100px', height: '60px' } }))
+        ));
+        render(0);
+        window.scrollAndSwitch = () => {
+          scroller.scrollLeft = kind === 'fractional' ? 1000 : 10;
+          render(1);
+        };
+      }, kind);
+
+      const box = await (await page.$('#drag-switch')).boundingBox();
+      await page.mouse.move(box.x + 10, box.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 30, box.y + 10);
+      await page.evaluate(() => window.scrollAndSwitch());
+      await page.mouse.move(box.x + 50, box.y + 10);
+      await page.mouse.up();
+      const expected = {
+        fixed: [[20, 0], [20, 0]],
+        scaled: [[10, 0], [20, 0]],
+        'fixed-scaled': [[10, 0], [20, 0]],
+        fractional: [[20, 0], [1020, 0]],
+        mirrored: [[20, 0], [10, 0]],
+        rotated: [[20, 0], [20, 10]],
+        'nested-scaled': [[10, 0], [25, 0]],
+      };
+      expect(await page.evaluate(() => window.dragDeltas)).toEqual(expected[kind]);
+    }, 30000);
+
+    it('keeps the cached origin owner when a scaled offset parent is temporarily hidden', async () => {
+      await page.evaluate(() => {
+        const { React, ReactDOM, DraggableCore } = window;
+        const parent = document.createElement('div');
+        Object.assign(parent.style, { width: '100px', height: '100px', overflow: 'auto', transform: 'scale(2)', transformOrigin: 'top left' });
+        const content = document.createElement('div');
+        Object.assign(content.style, { width: '400px', height: '400px' });
+        parent.appendChild(content);
+        document.body.appendChild(parent);
+        const ref = React.createRef();
+        ReactDOM.flushSync(() => ReactDOM.createRoot(document.getElementById('root')).render(
+          React.createElement(DraggableCore, {
+            nodeRef: ref, offsetParent: parent, scale: 2,
+            onDrag: (_event, data) => window.dragDeltas.push([data.deltaX, data.deltaY])
+          }, React.createElement('div', { id: 'drag-switch', ref, style: { width: '100px', height: '60px' } }))
+        ));
+        window.dragDeltas = [];
+        window.hideParent = () => { parent.style.display = 'none'; };
+        window.restoreParent = () => {
+          parent.style.display = '';
+          parent.scrollLeft = 10;
+          parent.scrollTop = 10;
+        };
+      });
+
+      const box = await (await page.$('#drag-switch')).boundingBox();
+      await page.mouse.move(box.x + 10, box.y + 10);
+      await page.mouse.down();
+      await page.evaluate(() => window.hideParent());
+      await page.mouse.move(box.x + 30, box.y + 30);
+      await page.evaluate(() => window.restoreParent());
+      await page.mouse.move(box.x + 50, box.y + 50);
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.dragDeltas)).toEqual([[10, 10], [15, 15]]);
+    }, 30000);
+
     it('should honor x axis constraint', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

@@ -90,6 +90,10 @@ export default class DraggableCore<
   private _events = eventsFor.mouse;
   private _group?: TouchGroup;
   private _seenMove?: Event;
+  private _coordinateParent?: HTMLElement;
+  private _coordinateOrigin: [number, number] = [0, 0];
+  private _coordinateScroll = new Map<Element, [number, number]>();
+  private _coordinateOffset: [number, number] = [0, 0];
   private _warnedAboutNodeRef = false;
 
   protected _applyCoreScale = true;
@@ -107,6 +111,8 @@ export default class DraggableCore<
 
   componentWillUnmount(): void {
     this.mounted = false;
+    this._coordinateParent = undefined;
+    this._coordinateScroll.clear();
     this._group?.stops.delete(this._stop);
     const node = this.findDOMNode();
     if (!node) return;
@@ -130,14 +136,49 @@ export default class DraggableCore<
     return null;
   }
 
-  private _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
-    const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
+  private _offsetParent(node: HTMLElement): HTMLElement {
+    return (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
+  }
+
+  private _hasLayoutBox(op: HTMLElement): boolean {
+    return op === op.ownerDocument.body || op.getClientRects().length > 0;
+  }
+
+  private _captureScroll(op: HTMLElement): Map<Element, [number, number]> {
+    const positions = new Map<Element, [number, number]>();
+    let element: Element | null = op;
+    while (element) {
+      positions.set(element, [element.scrollLeft, element.scrollTop]);
+      element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host ?? null;
+    }
+    return positions;
+  }
+
+  private _scrollInViewport(element: Element, dx: number, dy: number): [number, number] {
+    // CSS transform matrices map local scroll vectors into viewport coordinates.
+    // Translation components do not affect vectors.
+    const view = element.ownerDocument.defaultView;
+    let ancestor: Element | null = element;
+    while (ancestor && view) {
+      const style = view.getComputedStyle(ancestor);
+      if (style.transform && style.transform !== 'none' && view.DOMMatrixReadOnly) {
+        const matrix = new view.DOMMatrixReadOnly(style.transform);
+        [dx, dy] = [matrix.a * dx + matrix.c * dy, matrix.b * dx + matrix.d * dy];
+      }
+      if ((ancestor as HTMLElement).offsetParent === null && style.position === 'fixed') break;
+      ancestor = ancestor.parentElement ?? (ancestor.getRootNode() as ShadowRoot).host ?? null;
+    }
+    return [dx, dy];
+  }
+
+  private _readOrigin(op: HTMLElement): [number, number] {
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
+    return [op.scrollLeft - (rect ? rect.left : 0), op.scrollTop - (rect ? rect.top : 0)];
+  }
+
+  private _readPoint(pt: {clientX: number, clientY: number}, origin: [number, number]): [number, number] {
     const scale = this._applyCoreScale ? this.props.scale : 1;
-    return [
-      (pt.clientX + op.scrollLeft - (rect ? rect.left : 0)) / scale,
-      (pt.clientY + op.scrollTop - (rect ? rect.top : 0)) / scale,
-    ];
+    return [(pt.clientX + origin[0]) / scale, (pt.clientY + origin[1]) / scale];
   }
 
   private _callHandler(
@@ -200,7 +241,10 @@ export default class DraggableCore<
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
-    const [x, y] = this._readPoint(pt, node);
+    const offsetParent = this._offsetParent(node);
+    const origin = this._readOrigin(offsetParent);
+    const scroll = this._captureScroll(offsetParent);
+    const [x, y] = this._readPoint(pt, origin);
     const isStart = !isNum(this.lastX);
     log('DraggableCore: handleDragStart: %j', {x, y});
     if (this._emitStart(e, node, x, y, isStart ? 0 : x - this.lastX, isStart ? 0 : y - this.lastY) === false || !this.mounted) {
@@ -214,6 +258,10 @@ export default class DraggableCore<
     this._group?.stops.delete(this._stop);
     this._events = events;
     this.dragging = true;
+    this._coordinateParent = offsetParent;
+    this._coordinateOrigin = origin;
+    this._coordinateScroll = scroll;
+    this._coordinateOffset = [0, 0];
     this.lastX = x;
     this.lastY = y;
     this._seenMove = undefined;
@@ -241,7 +289,56 @@ export default class DraggableCore<
     if (!pt) return;
 
     const cutOff = isStop && this._group && this._group.last !== this._seenMove;
-    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(pt, node);
+    let [x, y] = [this.lastX, this.lastY];
+    if (!cutOff) {
+      const offsetParent = this._offsetParent(node);
+      if (this._hasLayoutBox(offsetParent)) {
+        const origin = this._readOrigin(offsetParent);
+        const scroll = this._captureScroll(offsetParent);
+        [x, y] = this._readPoint(pt, origin);
+        if (this._coordinateParent !== offsetParent) {
+          // The first scroll entry belongs to the cached origin, even if that
+          // parent temporarily lost its layout box.
+          const previousParent = this._coordinateScroll.keys().next().value as HTMLElement | undefined;
+          // Keep the previous layout origin, but include scrolling since the last move.
+          const previousOrigin: [number, number] = [...this._coordinateOrigin];
+          for (const [element, [left, top]] of Array.from(this._coordinateScroll)) {
+            if (previousParent && previousParent === previousParent.ownerDocument.body && element !== previousParent) break;
+            const currentScroll = scroll.get(element) ?? (
+              previousParent && element === previousParent && this._hasLayoutBox(previousParent)
+                ? [element.scrollLeft, element.scrollTop]
+                : undefined
+            );
+            if (currentScroll) {
+              const dx = currentScroll[0] - left;
+              const dy = currentScroll[1] - top;
+              // The parent's own scroll is already in the origin formula. Ancestor scroll moves
+              // its bounding rectangle in screen pixels, which may be scaled by CSS transforms.
+              const [screenX, screenY] = element !== previousParent && (dx || dy)
+                ? this._scrollInViewport(element, dx, dy)
+                : [dx, dy];
+              previousOrigin[0] += screenX;
+              previousOrigin[1] += screenY;
+            }
+            // Scrolling above a viewport-fixed element does not move its origin.
+            if ((element as HTMLElement).offsetParent === null &&
+                element.ownerDocument.defaultView?.getComputedStyle(element).position === 'fixed') break;
+          }
+          const [oldX, oldY] = this._readPoint(pt, previousOrigin);
+          this._coordinateOffset[0] += oldX - x;
+          this._coordinateOffset[1] += oldY - y;
+        }
+        this._coordinateParent = offsetParent;
+        this._coordinateOrigin = origin;
+        this._coordinateScroll = scroll;
+      } else {
+        // A parent without a layout box cannot provide a new coordinate origin.
+        [x, y] = this._readPoint(pt, this._coordinateOrigin);
+        this._coordinateParent = undefined;
+      }
+      x += this._coordinateOffset[0];
+      y += this._coordinateOffset[1];
+    }
     let dx = x - this.lastX;
     let dy = y - this.lastY;
 
@@ -286,6 +383,8 @@ export default class DraggableCore<
     this.dragging = false;
     this._group?.stops.delete(this._stop);
     this._group = undefined;
+    this._coordinateParent = undefined;
+    this._coordinateScroll.clear();
     this.lastX = NaN;
     this.lastY = NaN;
   }
