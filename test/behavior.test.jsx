@@ -363,7 +363,7 @@ describe('Public behavioral contract tests', () => {
       const node = container.firstChild;
       act(() => { node.dispatchEvent(mouse('mousedown', { x: 10, y: 10 })); });
       act(() => { document.dispatchEvent(mouse('mousemove', { x: 36, y: 190 })); });
-      expect(seen[0]).toEqual({ x: 10, y: 45 });
+      expect(seen[0]).toEqual({ x: 20, y: 45 });
       act(() => { document.dispatchEvent(mouse('mouseup', { x: 36, y: 190 })); });
     });
 
@@ -412,6 +412,30 @@ describe('Public behavioral contract tests', () => {
       document.dispatchEvent(mouse('mousemove', { x: -5, y: -30 }));
       expect(seen[1]).toEqual([-10, -20]);
       document.dispatchEvent(mouse('mouseup', { x: -5, y: -30 }));
+    });
+
+    it.each([0.5, 2])('keeps <Draggable> positions on the grid at scale %s', (scale) => {
+      const seen = [];
+      let stop;
+      const { container } = render(
+        <WrapDraggable
+          grid={[20, 20]}
+          scale={scale}
+          onDrag={(_e, d) => seen.push([d.x, d.y, d.deltaX, d.deltaY])}
+          onStop={(_e, d) => { stop = [d.x, d.y]; }}
+        >
+          <div />
+        </WrapDraggable>
+      );
+      const node = container.firstChild;
+      act(() => { node.dispatchEvent(mouse('mousedown', { x: 0, y: 0 })); });
+      // One grid cell covers 20 * scale screen pixels.
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 29 * scale, y: 41 * scale })); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 61 * scale, y: 11 * scale })); });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 61 * scale, y: 11 * scale })); });
+      expect(seen).toEqual([[20, 40, 20, 40], [60, 20, 40, -20]]);
+      expect(stop).toEqual([60, 20]);
+      expect(node.style.transform).toBe('translate(60px,20px)');
     });
   });
 
