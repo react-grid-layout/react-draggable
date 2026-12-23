@@ -246,7 +246,10 @@ export default class DraggableCore<
     let dy = y - this.lastY;
 
     if (Array.isArray(this.props.grid)) {
-      const [gx, gy] = this.props.grid;
+      // <Draggable> divides these deltas by `scale` afterwards, so snap to grid cells measured on screen.
+      const gridScale = this._applyCoreScale ? 1 : this.props.scale;
+      const gx = this.props.grid[0] * gridScale;
+      const gy = this.props.grid[1] * gridScale;
       dx = Math.round((dx || 0) / gx) * gx;
       dy = Math.round((dy || 0) / gy) * gy;
       if (!isStop && !dx && !dy) return;
