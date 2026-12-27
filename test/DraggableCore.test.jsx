@@ -469,6 +469,30 @@ describe('DraggableCore', () => {
   });
 
   describe('touch events', () => {
+    it('keeps tracking the original touch when onStart rejects a second touch on another child', () => {
+      const onStart = vi.fn().mockReturnValueOnce(undefined).mockReturnValueOnce(false);
+      const onDrag = vi.fn();
+      const onStop = vi.fn();
+      const { container } = render(
+        <DraggableCoreWrapper onStart={onStart} onDrag={onDrag} onStop={onStop}>
+          <div><span /><span /></div>
+        </DraggableCoreWrapper>
+      );
+      const [first, second] = container.querySelectorAll('span');
+      first.dispatchEvent(createTouchEvent('touchstart', { identifier: 0 }));
+      second.dispatchEvent(createTouchEvent('touchstart', { identifier: 1 }));
+      expect(onStart).toHaveBeenCalledTimes(2);
+
+      second.dispatchEvent(createTouchEvent('touchend', { identifier: 1 }));
+      expect(onStop).not.toHaveBeenCalled();
+
+      const move = createTouchEvent('touchmove', { identifier: 0, clientX: 25 });
+      first.dispatchEvent(move);
+      expect(onDrag).toHaveBeenCalledWith(move, expect.objectContaining({ deltaX: 25 }));
+      first.dispatchEvent(createTouchEvent('touchend', { identifier: 0, clientX: 25 }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
     it('ends a drag when the browser cancels its touch', () => {
       const onDrag = vi.fn();
       const onStop = vi.fn();
