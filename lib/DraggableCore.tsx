@@ -196,7 +196,6 @@ export default class DraggableCore<
     if (e.type === 'touchstart' && !this.props.allowMobileScroll) e.preventDefault();
 
     const touchId = e.targetTouches?.[0]?.identifier ?? e.changedTouches?.[0]?.identifier;
-    this.touchIdentifier = touchId;
     const pt = typeof touchId === 'number' ? getTouch(e, touchId) : e;
     if (!pt) return;
 
@@ -213,6 +212,7 @@ export default class DraggableCore<
     if (this.dragging && events !== this._events) this._unbind(doc);
     this._group?.stops.delete(this._stop);
     this._events = events;
+    this.touchIdentifier = touchId;
     this.dragging = true;
     this.lastX = x;
     this.lastY = y;
