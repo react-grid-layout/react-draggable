@@ -12,7 +12,7 @@ export const isNum = (n: unknown): n is number => typeof n === 'number' && !Numb
 export type BoxInsets = {
   pl: number, pt: number,
   ml: number, mt: number, mr: number, mb: number,
-  borderW: number, borderH: number,
+  contentPadding?: {x: number, y: number},
 };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -70,6 +70,8 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
   const win = node.ownerDocument.defaultView!;
   const ns = win.getComputedStyle(node);
   const bs = win.getComputedStyle(boundNode);
+  // For elements with a CSS layout box, fill-box maps to content-box.
+  const contentBox = ns.transformBox === 'content-box' || ns.transformBox === 'fill-box';
   return {
     pl: int(bs.paddingLeft),
     pt: int(bs.paddingTop),
@@ -77,17 +79,42 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
     mt: int(ns.marginTop),
     mr: int(ns.marginRight),
     mb: int(ns.marginBottom),
-    borderW: int(ns.borderLeftWidth) + int(ns.borderRightWidth),
-    borderH: int(ns.borderTopWidth) + int(ns.borderBottomWidth),
+    contentPadding: contentBox ? {
+      x: parseFloat(ns.paddingLeft) + parseFloat(ns.paddingRight),
+      y: parseFloat(ns.paddingTop) + parseFloat(ns.paddingBottom),
+    } : undefined,
   };
 }
 
-export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets): Bounds {
+function offsetPixels(value: number | string | undefined, size: number): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return value;
+  const match = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(%|px)$/i.exec(value.trim());
+  if (!match) return 0;
+  const n = Number(match[1]);
+  return match[2] === '%' ? n * size / 100 : n;
+}
+
+export function computeBounds(
+  node: HTMLElement,
+  boundNode: HTMLElement,
+  i: BoxInsets,
+  offset?: PositionOffsetControlPosition
+): Bounds {
+  // Contain the entire border box, including scrollbars. Percentage offsets
+  // use the live transform reference box, which can be smaller.
+  const width = node.offsetWidth;
+  const height = node.offsetHeight;
+  const padding = i.contentPadding;
+  const refWidth = padding ? node.clientWidth - padding.x : width;
+  const refHeight = padding ? node.clientHeight - padding.y : height;
+  const left = node.offsetLeft + offsetPixels(offset?.x, refWidth);
+  const top = node.offsetTop + offsetPixels(offset?.y, refHeight);
   return {
-    left: -node.offsetLeft + i.pl + i.ml,
-    top: -node.offsetTop + i.pt + i.mt,
-    right: boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - node.offsetLeft - i.mr,
-    bottom: boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - node.offsetTop - i.mb,
+    left: -left + i.pl + i.ml,
+    top: -top + i.pt + i.mt,
+    right: boundNode.clientWidth - i.pl - width - left - i.mr,
+    bottom: boundNode.clientHeight - i.pt - height - top - i.mb,
   };
 }
 

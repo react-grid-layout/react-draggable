@@ -151,7 +151,7 @@ type DraggableData = {
 | `onStart` | `DraggableEventHandler` | - | Called when dragging starts. Return `false` to cancel |
 | `onStop` | `DraggableEventHandler` | - | Called when dragging stops |
 | `position` | `{x: number, y: number}` | - | Controlled position |
-| `positionOffset` | `{x: number \| string, y: number \| string}` | - | Position offset (supports percentages) |
+| `positionOffset` | `{x: number \| string, y: number \| string}` | - | Position offset. Parent and selector bounds account for numbers, `px` and `%` offsets. Object bounds still limit the drag coordinates directly. |
 | `scale` | `number` | `1` | Scale factor for dragging inside transformed parents |
 
 **Note:** Setting `className`, `style`, or `transform` on `<Draggable>` will error. Set them on the child element.

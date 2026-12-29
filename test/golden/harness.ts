@@ -35,7 +35,11 @@ export function installLayout(nodes: {parent: HTMLElement, node: Element, custom
       });
     }
     styles.set(node, css);
-    const properties = {clientWidth: width, clientHeight: height, offsetLeft, offsetTop, scrollLeft, scrollTop};
+    const [bt, br, bb, bl] = edges(value.border);
+    const properties = {
+      clientWidth: width, clientHeight: height, offsetWidth: width + bl + br, offsetHeight: height + bt + bb,
+      offsetLeft, offsetTop, scrollLeft, scrollTop
+    };
     for (const [key, val] of Object.entries(properties)) {
       Object.defineProperty(node, key, {configurable: true, value: val, writable: true});
     }

@@ -172,7 +172,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
     // so re-read everything fresh (still 2 getComputedStyle calls vs 6 in v4).
     if (this.props.onDrag !== noop) {
       const bn = resolveBoundNode(node, bounds);
-      return computeBounds(node, bn, readBoxInsets(node, bn));
+      return computeBounds(node, bn, readBoxInsets(node, bn), this.props.positionOffset);
     }
     if (!this._insetsCache || !this._boundNodeCache?.isConnected || this._boundsKey !== bounds) {
       const bn = resolveBoundNode(node, bounds);
@@ -180,7 +180,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
       this._insetsCache = readBoxInsets(node, bn);
       this._boundsKey = bounds;
     }
-    return computeBounds(node, this._boundNodeCache, this._insetsCache);
+    return computeBounds(node, this._boundNodeCache, this._insetsCache, this.props.positionOffset);
   }
 
   protected override _emitStart(

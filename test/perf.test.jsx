@@ -77,8 +77,8 @@ describe('Performance ratchets', () => {
     Object.defineProperty(node, 'offsetParent', { configurable: true, value: parent });
     Object.defineProperty(node, 'offsetLeft', { configurable: true, value: 0 });
     Object.defineProperty(node, 'offsetTop', { configurable: true, value: 0 });
-    Object.defineProperty(node, 'clientWidth', { configurable: true, value: 100 });
-    Object.defineProperty(node, 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(node, 'offsetWidth', { configurable: true, value: 100 });
+    Object.defineProperty(node, 'offsetHeight', { configurable: true, value: 100 });
 
     act(() => { node.dispatchEvent(mouse('mousedown', 0, 0)); });
     gcsSpy.mockClear();
