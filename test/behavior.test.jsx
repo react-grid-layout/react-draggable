@@ -34,11 +34,16 @@ function mouse(type, { x = 0, y = 0, button = 0, ctrlKey = false } = {}) {
   });
 }
 
-function stubBox(el, { offsetLeft = 0, offsetTop = 0, clientWidth = 0, clientHeight = 0, scrollLeft = 0, scrollTop = 0 } = {}) {
+function stubBox(el, {
+  offsetLeft = 0, offsetTop = 0, clientWidth = 0, clientHeight = 0,
+  offsetWidth = clientWidth, offsetHeight = clientHeight, scrollLeft = 0, scrollTop = 0
+} = {}) {
   Object.defineProperty(el, 'offsetLeft', { configurable: true, value: offsetLeft });
   Object.defineProperty(el, 'offsetTop', { configurable: true, value: offsetTop });
   Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
   Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight });
+  Object.defineProperty(el, 'offsetWidth', { configurable: true, value: offsetWidth });
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, value: offsetHeight });
   Object.defineProperty(el, 'scrollLeft', { configurable: true, value: scrollLeft });
   Object.defineProperty(el, 'scrollTop', { configurable: true, value: scrollTop });
 }
@@ -240,7 +245,7 @@ describe('Public behavioral contract tests', () => {
       const parent = getByTestId('parent');
       const child = getByTestId('child');
       stubBox(parent, { clientWidth: 300, clientHeight: 200 });
-      stubBox(child, { offsetLeft: 31, offsetTop: 29, clientWidth: 40, clientHeight: 30 });
+      stubBox(child, { offsetLeft: 31, offsetTop: 29, clientWidth: 40, clientHeight: 30, offsetWidth: 46, offsetHeight: 34 });
       vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
         if (el === parent) {
           return {
@@ -268,11 +273,13 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mouseup', { x: -500, y: -500 })); });
     });
 
-    it.each([12.5, '12.5px'])('adjusts selector bounds for x offset %s and a live percentage height', (x) => {
+    it.each([
+      [12.5, '-25%'], ['12.5px', '-25%'], ['1.25e1px', '-2.5E+1%']
+    ])('adjusts selector bounds for offsets %s and %s as the child resizes', (x, y) => {
       const onDrag = vi.fn();
       const { getByTestId } = render(
         <div className="container" data-testid="parent" style={{ padding: 0 }}>
-          <WrapDraggable bounds=".container" positionOffset={{ x, y: '-25%' }} onDrag={onDrag}>
+          <WrapDraggable bounds=".container" positionOffset={{ x, y }} onDrag={onDrag}>
             <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
           </WrapDraggable>
         </div>
@@ -291,6 +298,27 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mousemove', { x: -100, y: -100 })); });
       expect(onDrag.mock.calls[2][1]).toMatchObject({ x: -12.5, y: 10 });
       act(() => { document.dispatchEvent(mouse('mouseup', { x: -100, y: -100 })); });
+    });
+
+    it('includes classic scrollbars in the child bounds and default translation box', () => {
+      const onDrag = vi.fn();
+      const { getByTestId } = render(
+        <div data-testid="parent" style={{ padding: 0 }}>
+          <WrapDraggable bounds="parent" positionOffset={{ x: '-50%', y: '-50%' }} onDrag={onDrag}>
+            <div data-testid="child" style={{ margin: 0, border: '2px solid', overflow: 'scroll' }} />
+          </WrapDraggable>
+        </div>
+      );
+      const child = getByTestId('child');
+      stubBox(getByTestId('parent'), { clientWidth: 300, clientHeight: 200 });
+      // Each axis includes two 2px borders and a 15px scrollbar.
+      stubBox(child, { clientWidth: 100, clientHeight: 80, offsetWidth: 119, offsetHeight: 99 });
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: -100, y: -100 })); });
+      expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 59.5, y: 49.5 });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 400, y: 300 })); });
+      expect(onDrag.mock.calls[1][1]).toMatchObject({ x: 240.5, y: 150.5 });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 400, y: 300 })); });
     });
 
     it('keeps explicit object bounds in drag coordinates with positionOffset', () => {

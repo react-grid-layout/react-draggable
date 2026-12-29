@@ -253,8 +253,8 @@ describe('Browser Tests', () => {
       expect(finalTransform).toMatch(/translate\(200px,?\s*200px\)/);
     }, 30000);
 
-    it('keeps a percentage-centered child inside all four parent edges', async () => {
-      await page.evaluate(() => {
+    it.each(['border-box', 'content-box', 'fill-box'])('keeps a child inside all parent edges with transform-box: %s', async (transformBox) => {
+      await page.evaluate((transformBox) => {
         const { React, ReactDOM, Draggable } = window;
         const ref = React.createRef();
         ReactDOM.createRoot(document.getElementById('root')).render(
@@ -269,13 +269,13 @@ describe('Browser Tests', () => {
                 ref, id: 'child',
                 style: {
                   position: 'absolute', left: '50%', top: '50%',
-                  width: 92, height: 52, border: '4px solid'
+                  width: 72, height: 32, padding: 10, border: '4px solid', transformBox
                 }
               })
             )
           )
         );
-      });
+      }, transformBox);
 
       const child = await page.waitForSelector('#child');
       const parent = await page.$('#parent');
