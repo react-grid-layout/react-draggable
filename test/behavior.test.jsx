@@ -164,6 +164,23 @@ describe('Public behavioral contract tests', () => {
       document.body.removeChild(parent);
     });
 
+    it('reports pointer movement but not offsetParent scrolling after the last drag', () => {
+      const offsetParent = document.createElement('div');
+      const rect = vi.spyOn(offsetParent, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 50 });
+      const onStop = vi.fn();
+      const { container } = render(
+        <WrapDraggable offsetParent={offsetParent} onStop={onStop}><div /></WrapDraggable>
+      );
+
+      act(() => { container.firstChild.dispatchEvent(mouse('mousedown', { x: 10, y: 10 })); });
+      rect.mockReturnValue({ left: -10, top: 40 });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 40, y: 20 })); });
+      rect.mockReturnValue({ left: -110, top: -20 });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 47, y: 20 })); });
+
+      expect(onStop.mock.calls[0][1]).toMatchObject({ x: 47, y: 20, deltaX: 7, deltaY: 0 });
+    });
+
     it('reflects mid-drag scrolling inside a ShadowRoot', () => {
       const host = document.createElement('div');
       document.body.appendChild(host);

@@ -90,6 +90,8 @@ export default class DraggableCore<
   private _events = eventsFor.mouse;
   private _group?: TouchGroup;
   private _seenMove?: Event;
+  private _originX = 0;
+  private _originY = 0;
   private _warnedAboutNodeRef = false;
 
   protected _applyCoreScale = true;
@@ -130,7 +132,12 @@ export default class DraggableCore<
     return null;
   }
 
-  private _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement): [number, number] {
+  private _readPoint(pt: {clientX: number, clientY: number}, node: HTMLElement, isStop = false): [number, number] {
+    // Draggable scales deltas from the last move. Ignore later scrolling on
+    // release, while standalone DraggableCore still reports live coordinates.
+    if (isStop && !this._applyCoreScale) {
+      return [pt.clientX + this._originX, pt.clientY + this._originY];
+    }
     const op = (this.props.offsetParent || node.offsetParent || node.ownerDocument.body) as HTMLElement;
     const rect = op === op.ownerDocument.body ? null : op.getBoundingClientRect();
     const scale = this._applyCoreScale ? this.props.scale : 1;
@@ -216,6 +223,8 @@ export default class DraggableCore<
     this.dragging = true;
     this.lastX = x;
     this.lastY = y;
+    this._originX = x - pt.clientX;
+    this._originY = y - pt.clientY;
     this._seenMove = undefined;
     this._group = typeof touchId === 'number' ? groupFor(pt) : undefined;
     this._group?.stops.add(this._stop);
@@ -241,7 +250,11 @@ export default class DraggableCore<
     if (!pt) return;
 
     const cutOff = isStop && this._group && this._group.last !== this._seenMove;
-    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(pt, node);
+    let [x, y] = cutOff ? [this.lastX, this.lastY] : this._readPoint(pt, node, isStop);
+    if (!isStop) {
+      this._originX = x - pt.clientX;
+      this._originY = y - pt.clientY;
+    }
     let dx = x - this.lastX;
     let dy = y - this.lastY;
 
