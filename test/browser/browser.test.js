@@ -253,6 +253,44 @@ describe('Browser Tests', () => {
       expect(finalTransform).toMatch(/translate\(200px,?\s*200px\)/);
     }, 30000);
 
+    it('keeps a percentage-centered child inside all four parent edges', async () => {
+      await page.evaluate(() => {
+        const { React, ReactDOM, Draggable } = window;
+        const ref = React.createRef();
+        ReactDOM.createRoot(document.getElementById('root')).render(
+          React.createElement('div', {
+            id: 'parent',
+            style: { position: 'relative', width: 300, height: 200 }
+          },
+            React.createElement(Draggable, {
+              nodeRef: ref, bounds: 'parent', positionOffset: { x: '-50%', y: '-50%' }
+            },
+              React.createElement('div', {
+                ref, id: 'child',
+                style: {
+                  position: 'absolute', left: '50%', top: '50%',
+                  width: 92, height: 52, border: '4px solid'
+                }
+              })
+            )
+          )
+        );
+      });
+
+      const child = await page.waitForSelector('#child');
+      const parent = await page.$('#parent');
+      const box = await parent.boundingBox();
+      await page.mouse.move(box.x + 150, box.y + 100);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 400, box.y + 300);
+      const end = await child.boundingBox();
+      expect(end.x + end.width).toBe(box.x + box.width);
+      expect(end.y + end.height).toBe(box.y + box.height);
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      expect(await child.boundingBox()).toMatchObject({ x: box.x, y: box.y });
+    }, 30000);
+
     it('should clip to negative bounds', async () => {
       await page.evaluate(() => {
         const { React, ReactDOM, Draggable } = window;

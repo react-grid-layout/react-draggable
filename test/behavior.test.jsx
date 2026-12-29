@@ -268,6 +268,44 @@ describe('Public behavioral contract tests', () => {
       act(() => { document.dispatchEvent(mouse('mouseup', { x: -500, y: -500 })); });
     });
 
+    it.each([12.5, '12.5px'])('adjusts selector bounds for x offset %s and a live percentage height', (x) => {
+      const onDrag = vi.fn();
+      const { getByTestId } = render(
+        <div className="container" data-testid="parent" style={{ padding: 0 }}>
+          <WrapDraggable bounds=".container" positionOffset={{ x, y: '-25%' }} onDrag={onDrag}>
+            <div data-testid="child" style={{ margin: 0, borderWidth: 0 }} />
+          </WrapDraggable>
+        </div>
+      );
+      const child = getByTestId('child');
+      stubBox(getByTestId('parent'), { clientWidth: 300, clientHeight: 200 });
+      stubBox(child, { clientWidth: 100, clientHeight: 80 });
+
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 400, y: 300 })); });
+      expect(onDrag.mock.calls[0][1]).toMatchObject({ x: 187.5, y: 140 });
+
+      stubBox(child, { clientWidth: 60, clientHeight: 40 });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 450, y: 350 })); });
+      expect(onDrag.mock.calls[1][1]).toMatchObject({ x: 227.5, y: 170, deltaX: 40, deltaY: 30 });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: -100, y: -100 })); });
+      expect(onDrag.mock.calls[2][1]).toMatchObject({ x: -12.5, y: 10 });
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: -100, y: -100 })); });
+    });
+
+    it('keeps explicit object bounds in drag coordinates with positionOffset', () => {
+      const { getByTestId } = render(
+        <WrapDraggable bounds={{ right: 40 }} positionOffset={{ x: 15, y: 0 }}>
+          <div data-testid="child" />
+        </WrapDraggable>
+      );
+      const child = getByTestId('child');
+      act(() => { child.dispatchEvent(mouse('mousedown')); });
+      act(() => { document.dispatchEvent(mouse('mousemove', { x: 100 })); });
+      expect(child.style.transform).toBe('translate(15px, 0px)translate(40px,0px)');
+      act(() => { document.dispatchEvent(mouse('mouseup', { x: 100 })); });
+    });
+
     it('tracks live parent growth, child shrink, and selector prop changes mid-drag', () => {
       let setSelector;
       function Harness() {

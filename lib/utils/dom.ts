@@ -82,12 +82,32 @@ export function readBoxInsets(node: HTMLElement, boundNode: HTMLElement): BoxIns
   };
 }
 
-export function computeBounds(node: HTMLElement, boundNode: HTMLElement, i: BoxInsets): Bounds {
+function offsetPixels(value: number | string | undefined, size: number): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return value;
+  const match = /^([+-]?(?:\d*\.)?\d+)(%|px)$/i.exec(value.trim());
+  if (!match) return 0;
+  const n = Number(match[1]);
+  return match[2] === '%' ? n * size / 100 : n;
+}
+
+export function computeBounds(
+  node: HTMLElement,
+  boundNode: HTMLElement,
+  i: BoxInsets,
+  offset?: PositionOffsetControlPosition
+): Bounds {
+  // Layout offsets exclude transforms. Translate percentages use the child's
+  // border box, which can change size even when the insets are cached.
+  const width = node.clientWidth + i.borderW;
+  const height = node.clientHeight + i.borderH;
+  const left = node.offsetLeft + offsetPixels(offset?.x, width);
+  const top = node.offsetTop + offsetPixels(offset?.y, height);
   return {
-    left: -node.offsetLeft + i.pl + i.ml,
-    top: -node.offsetTop + i.pt + i.mt,
-    right: boundNode.clientWidth - i.pl - node.clientWidth - i.borderW - node.offsetLeft - i.mr,
-    bottom: boundNode.clientHeight - i.pt - node.clientHeight - i.borderH - node.offsetTop - i.mb,
+    left: -left + i.pl + i.ml,
+    top: -top + i.pt + i.mt,
+    right: boundNode.clientWidth - i.pl - width - left - i.mr,
+    bottom: boundNode.clientHeight - i.pt - height - top - i.mb,
   };
 }
 
