@@ -87,6 +87,7 @@ export default class DraggableCore<
   touchIdentifier: number | null | undefined = null;
   mounted = false;
 
+  private _touchStartNode: HTMLElement | null = null;
   private _events = eventsFor.mouse;
   private _group?: TouchGroup;
   private _seenMove?: Event;
@@ -101,14 +102,24 @@ export default class DraggableCore<
       // oxlint-disable-next-line no-console
       console.warn(NODE_REF_REQUIRED);
     }
-    const node = this.findDOMNode();
+    this._setTouchStartNode(this.findDOMNode());
+  }
+
+  componentDidUpdate(): void {
+    this._setTouchStartNode(this.findDOMNode());
+  }
+
+  private _setTouchStartNode(node: HTMLElement | null): void {
+    if (node === this._touchStartNode) return;
+    this._touchStartNode?.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
+    this._touchStartNode = node;
     if (node) node.addEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
   }
 
   componentWillUnmount(): void {
     this.mounted = false;
     this._group?.stops.delete(this._stop);
-    const node = this.findDOMNode();
+    const node = this.findDOMNode() ?? this._touchStartNode;
     if (!node) return;
     const doc = node.ownerDocument;
     doc.removeEventListener(eventsFor.mouse.move, this.handleDrag as EventListener, CAPTURE);
@@ -116,7 +127,7 @@ export default class DraggableCore<
     doc.removeEventListener(eventsFor.mouse.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(eventsFor.touch.stop, this.handleDragStop as EventListener, CAPTURE);
     doc.removeEventListener(TOUCH_CANCEL, this.handleDragStop as EventListener, CAPTURE);
-    node.removeEventListener(eventsFor.touch.start, this.onTouchStart as EventListener, TOUCH_START_OPTS);
+    this._setTouchStartNode(null);
     if (this.props.enableUserSelectHack) scheduleRemoveUserSelectStyles(doc);
   }
 

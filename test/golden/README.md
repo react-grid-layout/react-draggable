@@ -103,7 +103,6 @@ Keep a passing trace of the observed bug and add a top-level `knownBug` string:
 | R5 | Idle sibling unmount clears the active selection hack and text selection |
 | R6 | Stop data includes release movement that the transform never renders |
 | R7 | Stop data bypasses bounds |
-| R9 | Replacing the child leaves touchstart attached to the detached node |
 | R10 | Hybrid mouse/touch stop reports NaN and removes the wrong listeners |
 | R11 | Pointer-only input has no start handler |
 
