@@ -182,8 +182,7 @@ const shared: Case[] = [
       down(), {type: 'select'}, {type: 'unmount-idle'}, {type: 'flush-frame'},
       move(35, 25), up(35, 25)
     ]},
-  {name: 'node-swap-loses-touchstart-but-keeps-mouse',
-    knownBug: 'R9: touchstart stays bound to the detached node after ref retargeting.', events: [
+  {name: 'node-swap-keeps-touch-and-mouse', events: [
       {type: 'swap-node'}, ...touchDrag(), ...mouse()
     ]},
   {name: 'strict-mode-mount-drag-cleanup', strict: true, events: mouse()},

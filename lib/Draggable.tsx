@@ -119,6 +119,7 @@ class Draggable extends DraggableCore<Partial<DraggableProps>, DraggableState> {
   }
 
   override componentDidUpdate(): void {
+    super.componentDidUpdate();
     const written = this._directWritten;
     if (written === null) return;
     const node = this.findDOMNode();
