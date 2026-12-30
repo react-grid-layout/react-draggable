@@ -119,7 +119,7 @@ export default class DraggableCore<
   componentWillUnmount(): void {
     this.mounted = false;
     this._group?.stops.delete(this._stop);
-    const node = this._touchStartNode ?? this.findDOMNode();
+    const node = this.findDOMNode() ?? this._touchStartNode;
     if (!node) return;
     const doc = node.ownerDocument;
     doc.removeEventListener(eventsFor.mouse.move, this.handleDrag as EventListener, CAPTURE);

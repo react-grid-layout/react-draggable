@@ -1,4 +1,5 @@
 import React from 'react';
+import {createPortal} from 'react-dom';
 import {cleanup, fireEvent, render} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import Draggable, {DraggableCore} from '../lib/Draggable';
@@ -7,6 +8,30 @@ import {createMouseEvent, createTouchEvent} from './testUtils';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('removes mouse listeners from the current document after a child-only portal swap', () => {
+  const {container} = render(<iframe />);
+  const doc = container.firstChild.contentDocument;
+  const nodeRef = React.createRef();
+  function Child(props) {
+    const [moved, setMoved] = React.useState(false);
+    const node = <div {...props} ref={nodeRef} onClick={() => setMoved(true)} />;
+    return moved ? createPortal(node, doc.body) : node;
+  }
+
+  const {unmount} = render(<DraggableCore nodeRef={nodeRef}><Child /></DraggableCore>);
+  fireEvent.click(nodeRef.current);
+  const add = vi.spyOn(doc, 'addEventListener');
+  const remove = vi.spyOn(doc, 'removeEventListener');
+  fireEvent.mouseDown(nodeRef.current);
+  unmount();
+
+  for (const type of ['mousemove', 'mouseup']) {
+    const calls = spy => spy.mock.calls.filter(([event]) => event === type);
+    expect(calls(add)).toHaveLength(1);
+    expect(calls(remove)).toEqual(calls(add));
+  }
 });
 
 for (const Component of [Draggable, DraggableCore]) {
